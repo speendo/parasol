@@ -1,4 +1,4 @@
-# Demo example + test-server preview
+# Demo example, preview, and static showcase
 
 Date: 2026-11-29
 Status: draft for approval — revised after the UX review
@@ -7,14 +7,17 @@ Target release: 0.11.0 (the 0.10.0 library release is decoupled; see Release seq
 ## Why
 
 Parasol's examples are snippets: each demonstrates one path and none of them
-looks like a device someone would actually own. That leaves two gaps:
+looks like a device someone would actually own. That leaves three gaps:
 
 - the real-hardware verification pass needs a realistic build that exercises
   every field type, status fields, upload, save/reset, and teardown;
-- a developer evaluating Parasol has no complete, adaptable starting point.
+- a developer evaluating Parasol has no complete, adaptable starting point;
+- there is no way to try the UI in a browser without installing anything or
+  reading code.
 
-This design adds one shipped example that fills both roles, plus a way to
-preview its exact UI in the test server before a board is involved.
+This design adds one shipped example that fills the first two roles, a way to
+preview its exact UI in the test server, and a static, backend-free showcase
+built from the same UI.
 
 ## Goals
 
@@ -37,6 +40,9 @@ preview its exact UI in the test server before a board is involved.
 7. A drift guard so the preview cannot silently disagree with the firmware.
 8. Fix the four client behaviors that would otherwise make the demo's headline
    moments look broken (see UI fixes).
+9. A static, backend-free showcase on GitHub Pages, built from the real UI and
+   driven by an in-browser mock, so anyone can try the look and feel in one
+   click.
 
 ## Non-goals
 
@@ -50,6 +56,8 @@ preview its exact UI in the test server before a board is involved.
 - Board-specific peripherals. The LED pin is runtime configuration; color is
   persisted and printed, because a mono onboard LED cannot show hue.
 - mDNS, a scan UI, or factory-reset semantics.
+- A hosted backend for the showcase. It is a static site with an in-browser
+  mock; no server to run, secure, or pay for.
 - New library APIs or wire-format changes.
 
 ## Anti-goals
@@ -59,6 +67,7 @@ preview its exact UI in the test server before a board is involved.
 - A test rig disguised as an example. Test hooks are minimal, named, and
   documented.
 - A preview that drifts from the firmware.
+- A showcase that forks the UI or drifts from the real page.
 - Locking the user out of the UI: the management AP never goes away, and the
   serial console can clear saved credentials.
 
@@ -76,6 +85,8 @@ preview its exact UI in the test server before a board is involved.
 - The test server's default schema is the Playwright fixture; it must not
   change.
 - The board model is deferred. Defaults must be sane on a generic devkit.
+- The showcase must run from a static host with no backend and no network
+  calls.
 
 ## Approaches considered
 
@@ -345,11 +356,15 @@ convenience on top, not a safety mechanism.
 `PARASOL_DEMO=1 uvicorn test_server.main:app --port 8000` serves the demo
 profile; without the variable the current e2e schema is used, byte-for-byte.
 
-`test_server/demo_profile.py` provides:
+`test_server/demo_profile.py` loads `test_server/demo_schema.json` and adds:
 
-- the demo `SETTINGS` and `STATUS` dicts, mirroring the firmware table;
-- seeded values that show every widget in a representative state;
+- the schema's own seed values, which show every widget in a representative
+  state;
 - hooks for demo behavior.
+
+The JSON is wire-shaped (the test server's `SETTINGS`/`STATUS` format), so the
+static showcase can use the same file. The firmware remains the source of
+truth; the drift guard compares the example against this JSON.
 
 `test_server/main.py` grows a small profile switch and calls hooks only in demo
 mode. The default path must remain unchanged; the existing pytest and
@@ -382,12 +397,85 @@ Playwright suites are the regression check.
 - `prsl_add_field_opts(TYPE, "group", "key", "Label", options, n, ...)`
 - `prsl_add_file_field("group", "key", "Label", ...)`
 
-It compares group id/label, field key/label, and type mapping against the
-Python profile. Registration calls stay one per line to keep the parse simple.
+It compares group id/label, field key/label, and type mapping against
+`test_server/demo_schema.json`. Registration calls stay one per line to keep
+the parse simple. The test server and the static showcase both consume that
+JSON, so there is no Python/JS copy to drift.
 
 What it cannot check automatically — range bounds, select/radio choices,
 defaults, attrs, help text — is covered by a short parity checklist in the PR
 description. That is the accepted cost of approach A.
+
+## Static showcase (GitHub Pages)
+
+### Intent
+
+Someone reading the repo or the release notes can click one link and use the
+demo UI — Save, Reset, Reboot, LED, file upload, status, messages — with no
+hardware, no server, and no checkout.
+
+### Approach
+
+Build a static copy of the real UI and give it a fake device in the browser.
+No fork of `app.js` or `index.html`: the build copies the same files the device
+serves, so the showcase cannot show a different UI.
+
+- `showcase/mock.js` loads before `app.min.js` and replaces `WebSocket`,
+  `fetch`, and `XMLHttpRequest` with an in-browser simulation.
+- The mock serves the initial settings payload, answers `action:"apply"` with
+  an ack and a settings push, handles save/reset/reboot, accepts an upload
+  (reads the file locally, reports progress, sets the pending textarea and
+  file label, pushes), ticks status every 3 s, emits `type:"message"` lines,
+  masks the password after apply, and rejects unsafe LED pins.
+- `scripts/build_showcase.py` renders the `index.html` placeholders, copies
+  `app.min.js`, `pico.jade.min.css`, logo and favicon, inlines the schema,
+  injects `<script src="mock.js">`, adds a simulated-device banner, and writes
+  `_site/`.
+- Nothing calls the network. If a request slips through, the showcase test
+  fails on the failed request.
+
+Alternatives rejected: a separate simplified UI (would not show the real look
+and feel, and doubles maintenance); hosting the Python test server (a backend
+to run, secure, and pay for); Mock Service Worker (adds a dependency and cannot
+intercept WebSockets).
+
+### Schema sharing
+
+`test_server/demo_schema.json` is the single preview schema. The test-server
+demo profile loads it; the showcase build inlines it; the firmware is still the
+source of truth, and the drift guard compares C to the JSON. One JSON means
+there is no Python/JS schema copy.
+
+### Hosting and exposure
+
+`.github/workflows/pages.yml` builds on every push to `main` (and manually) and
+deploys `_site/` with GitHub Actions Pages. The README gets a **Try it** link;
+the example README points at it too. The site tracks `main`, not tags, so it
+always shows the current UI. Enabling Pages with the "GitHub Actions" source is
+a one-time repository setting, documented in the workflow header.
+
+The page carries a banner: *"Simulated device — this is the real Parasol UI
+with a mock backend. Nothing leaves your browser. Get the code →"*. The mock
+never contacts a device, and no credentials are real.
+
+### Limits
+
+The showcase cannot demonstrate the serial console, the management AP, the
+channel blip, or real persistence. It exists to show the look and the
+interaction model, not to prove firmware behavior. Behavioral parity with the
+demo is best-effort and guarded by one Playwright test; it is not a protocol
+conformance suite.
+
+### Verification
+
+- `python3 -m http.server` over a clean `_site/` loads the page with no backend.
+- All six sections render; status rows tick; no console errors or failed
+  requests.
+- Edit a field → Save appears; Save → message and dirty cleared.
+- Upload a `.txt` → prompt appears, Save disabled; Load → textarea fills; Save
+  → label updates; Reset → undo.
+- Reboot → simulated drop and automatic reconnect.
+- The banner is visible, and the README link resolves after the first deploy.
 
 ## Documentation
 
@@ -409,7 +497,7 @@ Order matters: success must be possible without a home network, so LED and
 file come before Wi-Fi.
 
 1. What this is — one paragraph; a real ESP32 settings UI to adapt, not a
-   product, no login.
+   product, no login; link the static showcase so readers can try it first.
 2. What you need — classic ESP32 DevKit, USB data cable, GPIO2 LED (onboard on
    most boards) or an LED + 220 Ω, PlatformIO, a phone/laptop, and optionally
    a 2.4 GHz WPA2 network.
@@ -452,10 +540,15 @@ file come before Wi-Fi.
 - `examples/demo/src/main.cpp`
 - `examples/demo/README.md`
 - `test_server/demo_profile.py`
+- `test_server/demo_schema.json` (shared by the test server and the showcase)
 - `test_server/main.py` (profile switch + hooks)
 - `test_server/test_demo.py` (profile loads, upload fills textarea, save
   message, masked password, reset undo)
 - `scripts/check_demo_schema.py`
+- `showcase/mock.js` (in-browser device simulation)
+- `scripts/build_showcase.py` (renders and assembles `_site/`)
+- `.github/workflows/pages.yml` (build and deploy the showcase)
+- `tests/showcase/` + `playwright.showcase.config.js`
 - `app.js` (the four fixes) and their tests
 - `.github/workflows/ci.yml` (build the example, run the drift guard)
 - `docs/BACKLOG.md`, `README.md`, `CHANGELOG.md`
@@ -473,6 +566,10 @@ sketch for `prsl_stop()` mid-upload. That keeps the library release moving.
 The demo targets 0.11.0. Its own hardware session then doubles as 0.11.0
 verification. If the demo preview uncovers a UI bug worth fixing, the fix
 lands in 0.11.0 (or a 0.10.x patch if it is severe).
+
+The static showcase deploys from `main` as soon as the demo schema and the
+client fixes are in; it is not tied to the 0.11.0 tag. The 0.11.0 README and
+release notes link to it.
 
 Bookkeeping runs first, on its own small branch: backlog refresh, version/tag
 decision, and the three documentation corrections above.
@@ -502,5 +599,6 @@ decision, and the three documentation corrections above.
 ## Open calls left to the builder
 
 Exact labels and help strings, blink period, retry spacing, seed values, the
-sample note text, console parsing details, and the test-server hook structure.
-None of these change the shape above.
+sample note text, console parsing details, the test-server hook structure, the
+mock's message timing, and the banner copy. None of these change the shape
+above.
