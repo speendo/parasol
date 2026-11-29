@@ -427,6 +427,12 @@ serves, so the showcase cannot show a different UI.
   (reads the file locally, reports progress, sets the pending textarea and
   file label, pushes), ticks status every 3 s, emits `type:"message"` lines,
   masks the password after apply, and rejects unsafe LED pins.
+- The mock also mirrors the firmware's user-meaningful serial lines to
+  `console.log` with a `[parasol-demo]` prefix: boot, Wi-Fi join/countdown,
+  save, reset, upload, and messages. It does not log every status tick or
+  every apply, and it never logs the password. DevTools becomes the showcase's
+  serial monitor; the banner says so. The real firmware never sends its serial
+  log to a browser.
 - `scripts/build_showcase.py` renders the `index.html` placeholders, copies
   `app.min.js`, `pico.jade.min.css`, logo and favicon, inlines the schema,
   injects `<script src="mock.js">`, adds a simulated-device banner, and writes
@@ -455,8 +461,9 @@ always shows the current UI. Enabling Pages with the "GitHub Actions" source is
 a one-time repository setting, documented in the workflow header.
 
 The page carries a banner: *"Simulated device — this is the real Parasol UI
-with a mock backend. Nothing leaves your browser. Get the code →"*. The mock
-never contacts a device, and no credentials are real.
+with a mock backend. Nothing leaves your browser. Open DevTools → Console for
+simulated serial output. Get the code →"*. The mock never contacts a device,
+and no credentials are real.
 
 ### Limits
 
@@ -475,6 +482,8 @@ conformance suite.
 - Upload a `.txt` → prompt appears, Save disabled; Load → textarea fills; Save
   → label updates; Reset → undo.
 - Reboot → simulated drop and automatic reconnect.
+- DevTools Console shows the simulated serial lines (boot, join, save, upload)
+  and never a password.
 - The banner is visible, and the README link resolves after the first deploy.
 
 ## Documentation
