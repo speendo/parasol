@@ -1,0 +1,506 @@
+# Demo example + test-server preview
+
+Date: 2026-11-29
+Status: draft for approval — revised after the UX review
+Target release: 0.11.0 (the 0.10.0 library release is decoupled; see Release sequencing)
+
+## Why
+
+Parasol's examples are snippets: each demonstrates one path and none of them
+looks like a device someone would actually own. That leaves two gaps:
+
+- the real-hardware verification pass needs a realistic build that exercises
+  every field type, status fields, upload, save/reset, and teardown;
+- a developer evaluating Parasol has no complete, adaptable starting point.
+
+This design adds one shipped example that fills both roles, plus a way to
+preview its exact UI in the test server before a board is involved.
+
+## Goals
+
+1. A complete `examples/demo` PlatformIO project for a classic ESP32 that is
+   about the ESP32 itself: join a Wi-Fi network, drive an LED, upload and edit
+   a text file, read device status.
+2. All 14 settings field types used exactly once; `radio`/`select`,
+   `switch`/`checkbox`, and `text`/`textarea` are placed so their differences
+   are visible. `is_status` rows cover the device readouts.
+3. Preview the same schema and the same UX in the test server, without
+   flashing and without disturbing the e2e fixture schema.
+4. Real behavior on device: Wi-Fi join with an always-available management AP,
+   NVS persistence, LittleFS text round trip, PWM LED, transient messages, and
+   a small serial console.
+5. Security layers 1 and 2: WPA2 management AP with a random per-device
+   passphrase, and a Wi-Fi password that is masked after apply, never
+   rebroadcast, and never logged.
+6. Heavily commented code and a concise README, because users are expected to
+   adapt this example.
+7. A drift guard so the preview cannot silently disagree with the firmware.
+8. Fix the four client behaviors that would otherwise make the demo's headline
+   moments look broken (see UI fixes).
+
+## Non-goals
+
+- OTA / `Update` end-to-end. `examples/ota` already covers it; the demo must
+  stay safe to reflash from the browser.
+- File download. The backlog records it as an application-level feature.
+- TLS or NVS encryption. The current ESPAsyncWebServer/AsyncTCP stack has no
+  TLS on ESP32 (`beginSecure()` is compiled out), and NVS encryption needs
+  eFuse provisioning. Document the residual risk instead.
+- Authentication, multi-user sessions, or an internet-facing deployment.
+- Board-specific peripherals. The LED pin is runtime configuration; color is
+  persisted and printed, because a mono onboard LED cannot show hue.
+- mDNS, a scan UI, or factory-reset semantics.
+- New library APIs or wire-format changes.
+
+## Anti-goals
+
+- A demo that looks real but does nothing. Every field either has an effect on
+  the device or is honestly documented as stored-only.
+- A test rig disguised as an example. Test hooks are minimal, named, and
+  documented.
+- A preview that drifts from the firmware.
+- Locking the user out of the UI: the management AP never goes away, and the
+  serial console can clear saved credentials.
+
+## Constraints
+
+- ESP32, Arduino core 2.0.x (`ledcSetup` / `ledcAttachPin` / `ledcWrite`),
+  ESPAsyncWebServer 3.12.x, cJSON from the core.
+- One radio: AP and STA share a channel. A successful STA join can move the AP
+  and briefly drop its clients. The WebSocket reconnect handles this.
+- Text and uploaded file capped at 2 KB.
+- `prsl_stop()` is terminal. It deinitializes the store, closes the WebSocket,
+  ends the listener, and nulls the server pointer; `prsl_init()` would be
+  required again, and HTTP handlers already registered on the
+  `AsyncWebServer` would be duplicated. No restart command.
+- The test server's default schema is the Playwright fixture; it must not
+  change.
+- The board model is deferred. Defaults must be sane on a generic devkit.
+
+## Approaches considered
+
+**A. Preview-first, hand-mirrored profile (chosen).** Add a demo schema and a
+handful of demo behaviors to the test server behind an environment flag,
+iterate the look, then write `examples/demo` to match. A CI script compares the
+structural schema of the two. Cost: two representations and a guard. Benefit:
+matches the requested workflow, keeps the preview fast, and leaves the
+showcase example idiomatic C++.
+
+**B. Firmware-first, device as the preview.** One source of truth and no
+drift, but every label or layout change costs a flash, and the work cannot
+start until a board is available. Rejected because the user explicitly wants
+the look settled in the browser first.
+
+**C. Single-source JSON schema.** Define the demo once and generate either the
+Python profile or a C header. Removes drift, but the shipped example stops
+being idiomatic C++ and every user copying it inherits a generator step.
+Rejected: a teaching example must read like normal firmware.
+
+## The device
+
+A small "ESP32 control panel": the device shows what it is, joins your
+network, lets you drive its LED, and stores a text note. Nothing pretends to
+be a product.
+
+### Sections and fields
+
+Settings fields (one per type):
+
+| Section | Field | Type | Default | Effect on device |
+|---|---|---|---|---|
+| Wi-Fi | SSID | `text` | empty | Joins this network on Save |
+| Wi-Fi | Password | `password` | empty (masked) | Joins this network on Save; stored in NVS |
+| Wi-Fi | Auto-join on boot | `checkbox` | on | Joins the saved network at boot |
+| LED | Pin | `number` | 2 | LEDC pin; required, safe-range checked |
+| LED | Brightness | `range` | 128 | PWM duty, 0–255 |
+| LED | Color | `color` | `#ff9500` | Persisted and printed; no RGB LED assumed |
+| LED | Mode | `radio` | Solid | Solid / Blink |
+| LED | Enabled | `switch` | on | Immediately enables/disables the LED |
+| File | Notes | `file` | none | Uploads a `.txt`, max 2 KB |
+| File | Contents | `textarea` | sample text | Editable; Save writes it to LittleFS |
+| Owner | Email | `email` | empty | Stored; echoed by `status` and on Save |
+| Owner | Phone | `tel` | empty | Stored; echoed by `status` and on Save |
+| Advanced | Log level | `select` | Info | Error / Warn / Info / Debug; gates chatter |
+| Advanced | Manifest URL | `url` | empty | Stored; echoed by `status` and on Save |
+
+Status fields (`is_status`, all in a **Device** section):
+
+| Field | Type | Source |
+|---|---|---|
+| Chip | `text` | `ESP.getChipModel()` + revision |
+| MAC | `text` | `WiFi.macAddress()` |
+| Uptime | `text` | `millis()` formatted |
+| Free heap | `text` | `ESP.getFreeHeap()` in KB |
+| AP IP | `text` | `192.168.4.1` |
+| Home IP | `text` | STA address, or `—` |
+| Wi-Fi | `text` | Idle / Joining / Connected / Failed: reason |
+| RSSI | `number` | STA RSSI, or `0` when not joined |
+
+`Enabled` and `Mode` no longer duplicate "off": the switch is the only way to
+turn the LED off. `Auto-join on boot` replaces the earlier "hidden network"
+idea because Arduino's `WiFi.begin()` has no hidden-SSID parameter on this
+core, and a checkbox that does nothing would violate the anti-goal.
+
+### Boot
+
+1. Load NVS values into the store via `on_get` callbacks.
+2. Start the management AP: SSID `parasol-demo-XXXX` (last two MAC bytes, so
+   several boards can coexist), WPA2. The passphrase is 16 random hex
+   characters, grouped `xxxx-xxxx-xxxx-xxxx`, generated on first boot and
+   stored in NVS. It is printed in the boot banner and can be reprinted with
+   `ap`.
+3. Print both addresses: AP `192.168.4.1`, STA once connected.
+4. If credentials exist and auto-join is on, start the STA join. Otherwise
+   stay AP-only until Save.
+
+The boot banner is the first serial output. The README tells users who
+re-flashed with an erase to forget the old `parasol-demo-*` network, because
+the passphrase is regenerated.
+
+### Wi-Fi state machine
+
+There is no 30-second deferral. The AP is always up; the device joins its
+network whenever it has credentials and is asked to.
+
+- Boot: join after a 1-second settle delay, if enabled.
+- Save: if the SSID or password changed and credentials are valid, schedule a
+  join 5 seconds out. `loop()` emits one `prsl_message` per second —
+  `Joining HomeNet in 5 s…` down to 1 — then calls `WiFi.begin()`. The Save
+  response and ack have flushed long before. The final message can be lost
+  when the AP changes channel; the durable status row is the source of truth.
+- Retries: three attempts, 10 seconds apart. `WiFi.setAutoReconnect(false)`;
+  the demo owns retries so the AP is not scanned continuously. On failure the
+  status reads `Failed: password` / `Failed: not found` / `Failed: timeout`,
+  a warning message fires, and the next Save or reboot retries.
+- After a successful join, a drop is retried the same way; the AP remains.
+- Log level never gates the AP passphrase print, warnings, errors, save/upload
+  results, or console replies.
+
+### Credentials and masking
+
+The Wi-Fi password is a secret with one owner: the firmware.
+
+- The field applies on blur, so the real value crosses the wire once, before
+  Save. That one submission is protected by WPA2 on the AP or home network.
+- `on_set("wifi.password")` copies the submitted value into a static buffer,
+  sets the store value to `********`, and marks dirty.
+- `on_get` returns `********` when a password is stored, empty otherwise.
+- Empty or the mask means "unchanged"; the mask is never written to NVS.
+- `on_save` writes the real buffer to NVS only when a new secret was captured.
+- From then on, the real value never appears in a server-pushed settings
+  payload, an ack, a `prsl_message`, or serial output. A second browser only
+  ever sees the mask.
+- Trade-off: a literal eight-asterisk WPA2 key cannot be entered. Documented.
+- `forget` on the serial console clears the saved SSID and password, sets the
+  status to Idle, and disconnects, so a typo is never a dead end.
+
+### LED
+
+- LEDC channel 0, 5 kHz, 8-bit. Brightness maps 0–255 to duty.
+- Pin change: detach the old pin, attach the new one, re-apply the duty.
+- `on_set` requires a value and rejects 6–11 (SPI flash), 0/12/15 (boot
+  strapping), and anything outside 0–33. Pin 2 stays allowed because it is the
+  onboard LED on most devkits; help text explains the restriction.
+- `Mode` is Solid or Blink (500 ms from `loop()`); `Enabled` is the only off
+  switch.
+- Color is persisted, printed to serial, and shown in `status`. The README
+  says plainly that no RGB LED is assumed and that wiring one is the first
+  adaptation exercise.
+
+### File round trip
+
+- Upload accepts `.txt`, max 2 KB, idle timeout 15 s.
+- `META`: reject wrong extension or oversize before writing.
+- `END`: read the uploaded text into a 2 KB buffer, set `file.contents` in the
+  store, set the file label to `notes.txt (pending)`, mark dirty, push, and
+  emit a message. The push opens the server-change prompt, and Save is
+  disabled until the user chooses (see Client fixes). **Load** fills the
+  textarea with the upload; **Keep** discards it.
+- `Save`: write the textarea value to `/notes.txt` in LittleFS, change the
+  label to `notes.txt`, and confirm on serial and in a message. Save is only
+  possible after the prompt is resolved, so the upload can no longer be
+  overwritten by an accidental click.
+- `Reset`: discard the pending upload and reload the last saved file and
+  settings. The temp buffer is never written before Save.
+- `ABORT`: discard the temp buffer; never touch `/notes.txt`.
+- The serial `text <line>` command writes `/notes.txt`, reloads the textarea,
+  pushes, and emits a message. Because this is a device-originated change, the
+  browser opens the server-change prompt and blocks Save until the user
+  chooses; the message tells the user to click Load. This is the intended
+  last-write-wins behavior, not a bug.
+
+Cap: 2 KB for both the file and the textarea. Longer content is rejected with
+a clear message, not truncated.
+
+### Save, Reset, Reboot
+
+- Save persists all settings to NVS, writes the file, updates the label,
+  clears dirty, and emits `Saved N settings` (or a file-specific line).
+- Reset is **undo**: re-read NVS values and `/notes.txt`, push the restored
+  payload, and emit `Changes discarded — Reset is not a factory reset`.
+- Reboot emits `Rebooting…`, delays briefly so the response can flush, and
+  calls `esp_restart()`. The client reconnects automatically (see UI fixes).
+- `on_save`, `on_reset`, and `on_reboot` never call `prsl_stop()`.
+
+### Status
+
+An `is_status` group is pushed every 3 seconds: uptime, free heap, RSSI, Wi-Fi
+state, and the home IP. Chip, MAC, and AP IP are set once at boot. Status
+payloads stay small; no file contents or owner data are included.
+
+### Serial console
+
+115200 baud, line-based, runs from `loop()`. Unknown commands print `help`.
+
+| Command | Effect |
+|---|---|
+| `help` | List commands |
+| `text <line>` | Write the line to `/notes.txt`, reload the textarea, push, message |
+| `msg <level> <text>` | Fire `prsl_message` (`info`, `warning`, `error`) |
+| `status` | Print settings and status values, including owner fields |
+| `ap` | Reprint the management AP SSID and passphrase |
+| `scan` | List visible 2.4 GHz networks (AP may blip) |
+| `forget` | Erase saved SSID/password; stay AP-only |
+| `stop` | `prsl_stop()`, then reboot after 2 s |
+
+`stop` is a documented test hook for the hardware gate: it covers the
+`prsl_stop()` mid-upload path without a second sketch. `scan` and `stop` are
+labelled as test/troubleshooting helpers, not general features.
+
+### Security summary
+
+Layer 1: WPA2 management AP with a random per-device passphrase. This keeps
+radio-range outsiders off the AP and out of the air traffic, including the one
+time the Wi-Fi password crosses the wire.
+
+Layer 2: the real password is sent once by the browser on apply, then masked;
+it is never rebroadcast, logged, or returned to any client, and it is written
+to NVS only on Save.
+
+Residual, documented in the README:
+
+- HTTP is plaintext. A LAN peer who knows the home WPA2 key (or an on-path
+  attacker) can read the one submission. TLS is not available on this server
+  stack.
+- NVS is unencrypted; physical access to flash reveals stored secrets.
+- The Owner and Manifest URL fields are stored and echoed only.
+
+## Client fixes (app.js)
+
+The UX review found that two headline moments — the Wi-Fi join and the file
+upload — currently look broken because of client behavior, not firmware. Four
+small fixes are in scope, each with a test and a gzip measurement.
+
+These cannot be solved in the example alone:
+
+- the stale connection error lives in `ws.onopen`, which the firmware cannot
+  reach; a device-side "Connected" message would not clear the bar before the
+  user reads it;
+- an upload cannot make Save safe from the firmware side. Committing at `END`
+  and not pushing leaves the textarea stale, and a save-side reconciliation
+  would hide the data loss without fixing the prompt. The client must refuse
+  to save while the user's decision is outstanding.
+
+Both are pre-existing Parasol UI gaps; the demo just makes them visible.
+
+1. **Clear the connection error on reconnect.** `ws.onopen` is empty today, so
+   "Connection lost. Retrying…" survives a successful reconnect. Clear the
+   bar on open and reset the retry counter.
+2. **Disable Save while the server-change prompt is open.** Today the bar asks
+   the user to Load or Keep, but Save stays clickable and posts the old text,
+   silently discarding the upload. No new flag is needed: `updateUI()` already
+   owns the button's hidden/disabled state, so add the bar's visibility as a
+   condition (`btnSaveApply.disabled = !showBtn || pendingChoice`). Call
+   `updateUI()` from `hideNotification()` so the button returns after either
+   choice. The same gate protects the conflict prompt.
+3. **Refresh the range readout when a value is populated.** The `<output>`
+   next to a range only updates on `input`, so after load/Reset it shows the
+   HTML default while the thumb sits elsewhere.
+4. **Reconnect after a reboot.** The page stays dead by design today. Schedule
+   a reconnect about 8 seconds after a successful reboot POST; if the device
+   is not back, the normal retry ladder takes over.
+
+Defaults keep the demo clear of the invalid-field trap: Pin is required with
+min/max, email and URL are optional and empty by default (empty is valid), and
+help text shows a full URL with a scheme.
+
+Budget: measure each fix; keep the total at or below +250 gzip. If it
+overshoots, drop fix 4 first (document "reload the page" instead) and re-measure.
+
+### Deferred option: own-upload auto-apply (A)
+
+If the extra click after an upload turns out to annoy real users, an
+`ownUpload` flag can make the next settings push apply silently: set it when an
+upload starts, consume it on the next settings push (apply values, sync file
+labels, refresh the baseline, skip the prompt), and clear it on abort or
+failure. It is deferred because it adds state across two async events, and
+`localUploading` cannot serve: that flag clears when the HTTP response arrives,
+which can race the WebSocket push. The Save gate stays either way; A is a
+convenience on top, not a safety mechanism.
+
+## Test-server preview
+
+### Selection
+
+`PARASOL_DEMO=1 uvicorn test_server.main:app --port 8000` serves the demo
+profile; without the variable the current e2e schema is used, byte-for-byte.
+
+`test_server/demo_profile.py` provides:
+
+- the demo `SETTINGS` and `STATUS` dicts, mirroring the firmware table;
+- seeded values that show every widget in a representative state;
+- hooks for demo behavior.
+
+`test_server/main.py` grows a small profile switch and calls hooks only in demo
+mode. The default path must remain unchanged; the existing pytest and
+Playwright suites are the regression check.
+
+### Preview behavior
+
+- Upload `END`: read the text, set `file.contents`, set the pending label, and
+  emit a message. The preview exercises the prompt and the Save gate: Load
+  fills the textarea, Keep discards it.
+- Apply/Save: mask the password, persist to the in-memory store, emit a
+  message, clear dirty.
+- Reset: restore the last saved snapshot (undo), not the seed dict.
+- Status ticker: fake uptime/heap/RSSI and plausible AP/STA IPs and Wi-Fi
+  state.
+- `msg` lines mirror what the firmware would send at the same moment.
+- `wifi.password` is **not** `required` in the demo profile; the e2e profile's
+  `required: true` would hide Save after the first interaction.
+- No security behavior is simulated; the preview is a mock. It cannot show the
+  AP, the serial console, or the channel blip, so it stays a maintainer review
+  tool and is not part of the user-facing README.
+
+### Drift guard
+
+`scripts/check_demo_schema.py` parses the registration calls in
+`examples/demo/src/main.cpp`:
+
+- `prsl_add_group("id", "Label")`
+- `prsl_add_field(TYPE, "group", "key", "Label", ...)`
+- `prsl_add_field_opts(TYPE, "group", "key", "Label", options, n, ...)`
+- `prsl_add_file_field("group", "key", "Label", ...)`
+
+It compares group id/label, field key/label, and type mapping against the
+Python profile. Registration calls stay one per line to keep the parse simple.
+
+What it cannot check automatically — range bounds, select/radio choices,
+defaults, attrs, help text — is covered by a short parity checklist in the PR
+description. That is the accepted cost of approach A.
+
+## Documentation
+
+### Code
+
+- File header: what the example is, what it demonstrates, and a short
+  "adapt this" guide.
+- One configuration block near the top: AP SSID prefix, default pin, limits,
+  timings, namespace names.
+- Every callback and the Wi-Fi state machine commented with the why, not just
+  the what.
+- No magic numbers outside the configuration block.
+- Comments call out the patterns users should copy: masked secret, undo reset,
+  transactional save, exactly-once ABORT, dirty flag discipline.
+
+### README
+
+Order matters: success must be possible without a home network, so LED and
+file come before Wi-Fi.
+
+1. What this is — one paragraph; a real ESP32 settings UI to adapt, not a
+   product, no login.
+2. What you need — classic ESP32 DevKit, USB data cable, GPIO2 LED (onboard on
+   most boards) or an LED + 220 Ω, PlatformIO, a phone/laptop, and optionally
+   a 2.4 GHz WPA2 network.
+3. Before you flash — unauthenticated UI on AP and LAN; AP passphrase on
+   serial, stored in NVS; erasing flash changes it (forget the network);
+   credentials and notes are stored in plaintext.
+4. Flash and connect — `pio run -t upload`, `pio device monitor -b 115200`,
+   copy SSID/passphrase (or type `ap`), join, open `http://192.168.4.1`.
+5. First run, each with an observable result:
+   - Device rows tick.
+   - LED: brightness changes it; Blink; Save; Reboot; still set.
+   - File: upload `notes.txt`; the change prompt appears and Save is
+     disabled; click Load; the textarea fills; edit; Save; Reboot; persists.
+   - Wi-Fi (optional): SSID/password; Save; countdown; page may blip and
+     reconnect; Wi-Fi says Connected and Home IP appears. If not, see
+     Troubleshooting.
+   - Serial: `help`, `text …`, `msg info …`, `status`, `ap`, `forget`.
+   - Reset discards unsaved changes (not a factory reset); Reboot restarts and
+     the page reconnects.
+6. What Save means — apply is live per field on blur; Save persists; dirty
+   drives the button; an applied value is lost on reboot if not saved. If the
+   server changes a field, Save waits until you choose Load or Keep.
+7. Verification checklist as tick boxes, with Wi-Fi marked optional.
+8. Adapting it — register before init; `is_status` + broadcast; `on_set`
+   validates and sets dirty, `on_save` persists, `on_reset` reloads; rejections
+   surface only as "Rejected: <label>", so log the reason; don't block in
+   callbacks; `prsl_stop()` only from the main loop; file commit policy; safe
+   GPIO pins; link to `API_REFERENCE.md`.
+9. Troubleshooting — can't join the AP (forget network, `ap`), page loads but
+   no Save (dirty/validity), join fails (2.4 GHz/WPA2, retype, `scan`),
+   LED dark (pin/active level), no serial port (driver/baud), "Cannot connect"
+   (wait, Retry, reload), reboot page (auto-reconnect or reload).
+10. Security — short version plus a pointer to `examples/secure` and why it is
+    still not internet-safe.
+
+## Files
+
+- `examples/demo/platformio.ini` — standalone project; `lib_deps` points at the
+  repo for development and documents the release-tarball alternative.
+- `examples/demo/src/main.cpp`
+- `examples/demo/README.md`
+- `test_server/demo_profile.py`
+- `test_server/main.py` (profile switch + hooks)
+- `test_server/test_demo.py` (profile loads, upload fills textarea, save
+  message, masked password, reset undo)
+- `scripts/check_demo_schema.py`
+- `app.js` (the four fixes) and their tests
+- `.github/workflows/ci.yml` (build the example, run the drift guard)
+- `docs/BACKLOG.md`, `README.md`, `CHANGELOG.md`
+- doc corrections found during design: `examples/secure/README.md` and its spec
+  (`beginSecure()` is unavailable on ESP32), `docs/reference/field-format.md`
+  (`textarea` works as a status field), and the `prsl_stop()` restart note.
+
+## Release sequencing
+
+0.10.0 does not wait for this demo. Its remaining gates are hardware, docs,
+stability, and distribution; the hardware pass uses the existing
+`examples/ota`, `examples/upload`, and `examples/basic` plus a small temporary
+sketch for `prsl_stop()` mid-upload. That keeps the library release moving.
+
+The demo targets 0.11.0. Its own hardware session then doubles as 0.11.0
+verification. If the demo preview uncovers a UI bug worth fixing, the fix
+lands in 0.11.0 (or a 0.10.x patch if it is severe).
+
+Bookkeeping runs first, on its own small branch: backlog refresh, version/tag
+decision, and the three documentation corrections above.
+
+## Hardware verification checklist (0.11.0)
+
+- Boot banner first: chip, MAC, AP SSID/passphrase, IPs.
+- Join the AP with the printed passphrase; open 192.168.4.1.
+- Every section renders; all 14 field types appear once; status rows tick.
+- Bad pin (0, 7, 12, 15, 40) is rejected with a reason; pin 2 drives the LED.
+- Brightness, mode, and enabled take effect; blink is visible.
+- Wrong Wi-Fi password: `Failed: password`, warning message, AP reachable.
+- Correct credentials + Save: countdown, join, Home IP appears, Wi-Fi status
+  Connected; the page reconnects and the stale connection error is gone.
+- Password shows `********` after apply; serial never shows it; a second
+  browser sees only the mask.
+- Upload a `.txt`: prompt appears, Save is disabled; Load fills the
+  textarea and re-enables Save; Keep discards the upload and re-enables Save;
+  Save writes; Reset undoes an edit; reboot persists.
+- Oversize/abort upload: exactly one ABORT; `/notes.txt` untouched.
+- `text` command pushes the value; the browser offers Load; the message says so.
+- `forget` erases credentials and returns to AP-only.
+- `stop` during an upload aborts it once and reboots.
+- Reset restores persisted values; Reboot reboots and the page reconnects.
+- Range readout matches the thumb after load and Reset.
+
+## Open calls left to the builder
+
+Exact labels and help strings, blink period, retry spacing, seed values, the
+sample note text, console parsing details, and the test-server hook structure.
+None of these change the shape above.
