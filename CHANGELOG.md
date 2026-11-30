@@ -8,6 +8,7 @@
 - Server: `prsl_msg_build()` is host-testable and owns the frame cap, level mapping, and cJSON failure checks.
 - Specs: `2026-11-13-prsl-message-design.md`, `2026-11-15-0.10-message-followups-design.md`.
 - New `prsl_disconnect_clients()`: closes every open WebSocket, wire-neutral. Client ids are snapshotted before closing because `close()` can erase the live list; `prsl_stop()` uses the same path. Used by the secure example on login/logout so a replaced session cannot keep sending `action:"apply"`.
+- Client: the reconnect error clears when the socket opens, range readouts follow programmatic updates, Save is blocked while the server-change prompt is open, and a reboot reconnects after 8 seconds.
 - JS budget: `app.min.js` 23,547 raw / 8,075 gzip vs 0.9.0 at 22,737 raw / 7,808 gzip. The four client fixes add +244 raw / +66 gzip over the pre-fix build (23,303 / 8,009), inside the +250 gzip cap.
 
 ## 0.9.0
