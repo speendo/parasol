@@ -856,6 +856,34 @@ describe('beforeunload during upload', function () {
   })
 })
 
+describe('reconnect status', function () {
+  var sock
+  var realWS = window.WebSocket
+
+  beforeEach(function () {
+    window.__test.wsRetries = 0
+    sock = { readyState: 1, close: vi.fn() }
+    window.WebSocket = function () { return sock }
+    window.connectWS()
+  })
+
+  afterEach(function () {
+    window.disconnectWS()
+    window.WebSocket = realWS
+  })
+
+  it('clears the connection error when the socket opens again', function () {
+    sock.onclose()
+    expect(window.__test.wsRetries).toBe(1)
+    expect(document.getElementById('status-bar').textContent).toContain('Connection lost')
+    sock.onopen()
+    expect(window.__test.wsRetries).toBe(0)
+    expect(document.getElementById('status-bar').textContent).toBe('')
+    window.__test.receiveWSMessage({ data: JSON.stringify({ type: 'message', level: 'info', message: 'Saved' }) })
+    expect(document.getElementById('status-bar').textContent).toContain('Saved')
+  })
+})
+
 describe('addHelperText', function () {
   it('creates small element with aria-describedby', function () {
     var container = document.createElement('div')

@@ -258,7 +258,7 @@ var parasol = (function () {
     configForm.setAttribute('aria-busy', 'true');
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(proto + '//' + location.host + '/api/events');
-    ws.onopen = function () {};
+    ws.onopen = function () { wsRetries = 0; clearStatus(); };
     ws.onmessage = onWSMessage;
     ws.onclose = onWSClose;
     ws.onerror = function () { ws.close(); };
@@ -1639,6 +1639,7 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'serverUploading', { get: function () { return serverUploading; }, set: function (v) { serverUploading = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'fileFields', { get: function () { return fileFields; }, set: function (v) { fileFields = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'onBeforeUnload', { value: onBeforeUnload, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'wsRetries', { get: function () { return wsRetries; }, set: function (v) { wsRetries = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'startUpload', { value: startUpload, enumerable: true, configurable: true });
   }
 
