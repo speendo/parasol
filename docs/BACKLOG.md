@@ -47,7 +47,9 @@ sub-spec and is based on `main` after the scope docs landed.
   - never from `on_save` / `on_reset` / `on_reboot` / `on_upload`,
   - a reboot uses `esp_restart()` and does not need `prsl_stop()`,
   - an orderly shutdown may set a flag in `on_reboot` and stop+restart from
-    the main loop.
+    the main loop,
+  - a restart on the same server object needs `server->reset()` before
+    re-registering, per `API_REFERENCE.md`.
   Add a stopping flag so new requests are rejected once teardown begins.
   Branch: `feature/0.10-correctness`.
 - [x] **`prsl_message(level, message)`.** Broadcast a transient user message
