@@ -455,6 +455,8 @@ Use a real ESP32. Record results in `docs/release/0.10-hardware.md`. If anything
 
 - [ ] **Step 2: Merge and tag**
 
+Confirm `library.json` says `"version": "0.10.0"` and `CHANGELOG.md` has a 0.10.0 section, then:
+
 ```bash
 git checkout main
 git merge --no-ff release/0.10.0
