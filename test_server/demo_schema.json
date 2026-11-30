@@ -1,0 +1,48 @@
+{
+  "settings": {
+    "wifi": {
+      "label": "Wi-Fi",
+      "ssid": ["text", "SSID", {"value": "HomeNet", "attrs": {"maxlength": 32, "placeholder": "MyNetwork"}, "help": "Network name (1–32 characters)"}],
+      "password": ["password", "Password", {"value": "********", "attrs": {"maxlength": 64}, "help": "8–63 characters; applied on blur and never shown again"}],
+      "auto_join": ["checkbox", "Auto-join on boot", {"value": true, "help": "Join the saved network at boot"}]
+    },
+    "led": {
+      "label": "LED",
+      "output": ["select", "Output", {"options": [["mono", "Mono"], ["rgb", "RGB"]], "value": "mono", "help": "Mono PWM or an RGB (WS2812) pixel"}],
+      "mono_pin": ["number", "Mono pin", {"attrs": {"min": 0, "max": 33, "step": 1}, "value": 2, "help": "PWM pin when Output is Mono"}],
+      "rgb_pin": ["number", "RGB pin", {"attrs": {"min": 0, "max": 33, "step": 1}, "value": 4, "help": "WS2812 data pin when Output is RGB"}],
+      "brightness": ["range", "Brightness", {"attrs": {"min": 0, "max": 255, "step": 1}, "value": 128, "help": "PWM duty, or the RGB scale"}],
+      "color": ["color", "Color", {"value": "#ff9500", "help": "RGB output only"}],
+      "mode": ["radio", "Mode", {"options": [["solid", "Solid"], ["blink", "Blink"]], "value": "solid"}],
+      "enabled": ["switch", "Enabled", {"value": true, "help": "The only off switch"}]
+    },
+    "file": {
+      "label": "File",
+      "notes": ["file", "Notes", {"value": "notes.txt", "accept": ".txt", "max_size": 2048, "idle_timeout_ms": 15000, "help": "Text file, up to 2 KB"}],
+      "contents": ["textarea", "Contents", {"value": "Hello from the demo note.\nEdit me and Save.", "attrs": {"maxlength": 2048}, "help": "Saved to /notes.txt on Save"}]
+    },
+    "owner": {
+      "label": "Owner",
+      "email": ["email", "Email", {"value": "", "help": "Optional; echoed by status"}],
+      "phone": ["tel", "Phone", {"value": "", "help": "Optional; echoed by status"}]
+    },
+    "advanced": {
+      "label": "Advanced",
+      "log_level": ["select", "Log level", {"options": [["error", "Error"], ["warn", "Warn"], ["info", "Info"], ["debug", "Debug"]], "value": "info", "help": "Gates chatter"}],
+      "manifest_url": ["url", "Manifest URL", {"value": "", "help": "Optional; stored and echoed"}]
+    }
+  },
+  "status": {
+    "device": {
+      "label": "Device",
+      "chip": ["text", "Chip", {"value": "ESP32-D0WDQ6 rev 1"}],
+      "mac": ["text", "MAC", {"value": "AA:BB:CC:DD:EE:FF"}],
+      "uptime": ["text", "Uptime", {"value": "0s"}],
+      "heap": ["text", "Free heap", {"value": "180 KB"}],
+      "ap_ip": ["text", "AP IP", {"value": "192.168.4.1"}],
+      "home_ip": ["text", "Home IP", {"value": "192.168.1.42"}],
+      "wifi": ["text", "Wi-Fi", {"value": "Connected"}],
+      "rssi": ["number", "RSSI", {"value": -55}]
+    }
+  }
+}
