@@ -208,6 +208,53 @@ describe('updateUI', () => {
   })
 })
 
+describe('server-change prompt gates Save', function () {
+  beforeEach(function () {
+    document.querySelector('#config-form').innerHTML = '<input name="wifi.ssid" value="old" />'
+    window.__test.groups = [
+      { id: 'wifi', fields: [{ key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'old' } }] },
+    ]
+    window.__test.dirty = false
+    window.__test.formInteracted = true
+    window.__test.localUploading = false
+    window.__test.serverUploading = false
+    window.__test.inFlight = {}
+    window.__test.pending = {}
+    window.__test.recovering = {}
+    window.__test.lastSent = {}
+    document.getElementById('server-changed').hidden = true
+  })
+
+  afterEach(function () {
+    window.hideNotification()
+  })
+
+  function push(value) {
+    window.__test.receiveWSMessage({ data: JSON.stringify({
+      type: 'settings',
+      _meta: { dirty: true },
+      data: { wifi: { ssid: ['text', 'SSID', { value: value }] } },
+    }) })
+  }
+
+  it('disables Save while the external-change prompt is visible', function () {
+    var save = document.getElementById('btn-save-apply')
+    push('new')
+    expect(document.getElementById('server-changed').hidden).toBe(false)
+    expect(save.hidden).toBe(false)
+    expect(save.disabled).toBe(true)
+    window.hideNotification()
+    expect(save.disabled).toBe(false)
+  })
+
+  it('disables Save while the conflict prompt is visible', function () {
+    document.querySelector('[name="wifi.ssid"]').value = 'local'
+    push('new')
+    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
+    expect(document.getElementById('btn-save-apply').disabled).toBe(true)
+  })
+})
+
 describe('createField', () => {
   it('creates text input with attributes', () => {
     var field = window.createField('wifi', {
