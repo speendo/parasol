@@ -27,7 +27,7 @@ Used for both **settings** and **status** messages over HTTP and WebSocket.
 | `tel` | `<input type="tel">` | yes | settings only |
 | `url` | `<input type="url">` | yes | settings only |
 | `color` | `<input type="color">` | yes | settings only |
-| `textarea` | `<textarea>` | yes | settings only |
+| `textarea` | `<textarea>` | yes | settings, status (disabled in status) |
 | `select` | `<select>` | yes | settings, status |
 | `switch` | `<input type="checkbox" role="switch">` | yes | settings, status |
 | `checkbox` | `<input type="checkbox">` | yes | settings, status |

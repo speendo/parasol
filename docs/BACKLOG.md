@@ -6,7 +6,7 @@ outstanding. Add items here instead of leaving them buried in prose.
 
 Legend: `[ ]` open · `[~]` in progress · `[x]` done · `[-]` dropped/superseded
 
-Last updated: 2026-11-18
+Last updated: 2026-11-30
 
 ## 0.10 scope
 
@@ -47,7 +47,9 @@ sub-spec and is based on `main` after the scope docs landed.
   - never from `on_save` / `on_reset` / `on_reboot` / `on_upload`,
   - a reboot uses `esp_restart()` and does not need `prsl_stop()`,
   - an orderly shutdown may set a flag in `on_reboot` and stop+restart from
-    the main loop.
+    the main loop,
+  - a restart on the same server object needs `server->reset()` before
+    re-registering, per `API_REFERENCE.md`.
   Add a stopping flag so new requests are rejected once teardown begins.
   Branch: `feature/0.10-correctness`.
 - [x] **`prsl_message(level, message)`.** Broadcast a transient user message
@@ -73,6 +75,14 @@ sub-spec and is based on `main` after the scope docs landed.
 - [x] **Busy-state failure test.** Cover that `aria-busy` clears when Save
   fails, not only when it succeeds. Add opportunistically; the behavior is
   already correct in `handleSaveApply()`.
+- [x] **Client fixes for the demo.** Clear the reconnect error when the socket
+  opens, keep the range readout in sync when a value is populated, block Save
+  while the `#server-changed` prompt is open, and reconnect once after a
+  reboot. See `docs/superpowers/specs/2026-11-29-demo-example-design.md`
+  ("Client fixes"). Branch: `feature/0.10-client-fixes`.
+
+The demo example, test-server preview, and static showcase are 0.11 work:
+`docs/superpowers/specs/2026-11-29-demo-example-design.md`.
 
 ### 0.10 release gates
 
@@ -80,18 +90,23 @@ These are not code branches. They run after the code is feature-complete.
 
 - [ ] **Real-hardware verification.** OTA end-to-end, LittleFS/SD writes,
   disconnect → `ABORT`, idle timeout, `prsl_stop()` mid-upload, real
-  save/reset. Consider hardware/QEMU coverage in CI.
-- [ ] **Release checklist/docs.** README, `API_REFERENCE.md`,
-  `WS_PROTOCOL.md`, `docs/reference/field-format.md` (upload + per-field-type
-  options matrix), CHANGELOG, examples, tags. README install URLs must point
-  at the real `v0.10.0` tag.
-- [ ] **Stability promise.** Freeze public API and wire format; document
-  semver, deprecation policy, and the 0.9 → 0.10 migration.
+  save/reset. The session uses `examples/ota`, `examples/upload`,
+  `examples/basic`, plus the `stop` sketch in
+  `tests/hardware/stop_mid_upload`. Consider hardware/QEMU coverage in CI.
+- [ ] **Release checklist/docs.** The README migration note (`type:"error"` →
+  `type:"message"`) and install URLs that point at the real `v0.10.0` tag.
+
+## 0.11.0 gates
+
+Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
+
+- [ ] **Stability promise.** Freeze the public API and wire format; document
+  semver and the deprecation policy.
 - [ ] **Distribution.** Publish to the PlatformIO Registry (`pio pkg pack`,
-  account). Verify packaging excludes `tests/`, `.pio/`, and the venv.
-  Document the Arduino IDE limitation (dependency graph).
-- [ ] **Presentation pass.** Nav divider, any remaining visual polish. Do
-  this with the docs pass, not as code work.
+  account); verify packaging excludes `tests/`, `.pio/`, and the venv;
+  document the Arduino IDE limitation (dependency graph).
+- [ ] **Presentation pass.** Nav divider and remaining visual polish; do it
+  with the docs pass, not as code work.
 
 ## Later (not scheduled)
 

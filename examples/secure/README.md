@@ -114,9 +114,11 @@ when the request carries a valid session cookie.
 This is a trusted-LAN lock, not an internet-facing authentication system.
 
 - **Plain HTTP is sniffable.** The cookie and the password can be read by
-  anyone who can sniff the LAN. Use a trusted LAN, a TLS-terminating reverse
-  proxy, or switch the example to `beginSecure()` with a certificate before
-  exposing it to an untrusted network.
+  anyone who can sniff the LAN. Use a trusted LAN or a TLS-terminating reverse
+  proxy before exposing it to an untrusted network. TLS on ESP32 requires a
+  different server stack (ESP-IDF `esp_https_server` or PsychicHttp); this
+  fork compiles `beginSecure()` out because AsyncTCP on ESP32 does not define
+  `ASYNC_TCP_SSL_ENABLED`.
 - **No rate limiting or lockout.** An attacker can brute-force the shared
   password. That is out of scope for this example.
 - **No DoS/DDoS protection.** A single host can exhaust connections, send

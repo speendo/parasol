@@ -265,6 +265,12 @@ switch the example to `beginSecure()` with a certificate before exposing the
 device to an untrusted network. Do not claim the example is safe on the open
 internet.
 
+**2026-11-30 correction:** `beginSecure()` is not available on this stack. TLS
+on ESP32 needs a different server stack (ESP-IDF `esp_https_server` or
+PsychicHttp); this fork compiles `beginSecure()` out because AsyncTCP on ESP32
+does not define `ASYNC_TCP_SSL_ENABLED`. The trusted-LAN and reverse-proxy
+guidance stands.
+
 ## Availability and DoS
 
 The example is a state-integrity lock, not a DDoS defense. A single host on

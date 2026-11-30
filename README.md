@@ -60,6 +60,17 @@ lib_deps = https://github.com/speendo/parasol.git#v0.9.0
 >
 > **Dependencies:** list only ESPAsyncWebServer (the actively maintained `esp32async` fork — me-no-dev's original is archived) in `lib_deps`. Do **not** list cJSON — it ships inside the Arduino-ESP32 core (ESP-IDF's `json` component; ESP-IDF CMake users get it via `REQUIRES cJSON`). A separately-installed cJSON package is both unnecessary and harmful: `DaveGamble/cJSON` is not on the PlatformIO registry (unresolvable), and republished copies bundle their own `test.c`/`fuzzing` `main()`s that break the final link. Do **not** list `AsyncTCP` explicitly — the fork resolves its transport transitively. If you pull the superseded `me-no-dev/ESPAsyncWebServer@^3.6` tree (which drags in RP2040 ports), add `lib_ignore = AsyncTCP_RP2040W` to keep the RP2040 transport out of an ESP32 build.
 
+## Upgrading from 0.9
+
+- **Wire (custom clients):** protocol errors are now `type:"message"` with
+  `level:"error"` instead of `type:"error"`. Update any client that parses the
+  old frame.
+- **Client fixes:** the reconnect error clears when the socket opens, the range
+  readout follows programmatic updates, Save is blocked while the
+  server-change prompt is open, and a reboot reconnects after 8 seconds.
+- **`prsl_stop()` is a shutdown call,** not a reboot step — see
+  [`API_REFERENCE.md`](API_REFERENCE.md).
+
 ## Troubleshooting
 
 - **Asset generation:** default `prsl_assets.h`/`prsl_assets.c` (gzip of the minified UI, config-injected) are committed under `src/` and auto-compiled by PlatformIO and Arduino — default users need zero generation. To customize (`title`/`logo`/`favicon`/`always_show_save`/`ack_timeout_ms`), edit `parasol_config.json` and `index.html`, then run `python3 scripts/generate_assets.py` (or wire it as `extra_scripts = pre:scripts/generate_assets.py`) so the committed copy stays in sync. Stale assets silently serve the wrong UI.
