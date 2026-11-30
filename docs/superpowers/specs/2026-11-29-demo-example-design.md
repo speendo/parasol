@@ -1,7 +1,7 @@
 # Demo example, preview, and static showcase
 
 Date: 2026-11-29
-Status: draft for approval
+Status: approved (2026-11-30)
 Target release: 0.11.0 (the 0.10.0 library release is decoupled; see Release sequencing)
 
 ## Why
