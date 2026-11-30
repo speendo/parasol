@@ -657,21 +657,31 @@ file come before Wi-Fi.
 
 ## Release sequencing
 
-0.10.0 does not wait for this demo. Its remaining gates are hardware, docs,
-stability, and distribution; the hardware pass uses the existing
-`examples/ota`, `examples/upload`, and `examples/basic` plus a small temporary
-sketch for `prsl_stop()` mid-upload. That keeps the library release moving.
+Order of work:
 
-The demo targets 0.11.0. Its own hardware session then doubles as 0.11.0
-verification. If the demo preview uncovers a UI bug worth fixing, the fix
-lands in 0.11.0 (or a 0.10.x patch if it is severe).
+1. **Client fixes first.** The four `app.js` fixes and their tests on their own
+   branch off `main`, with a measured gzip delta. Merge before anything builds
+   on them; the preview branch sits on top.
+2. **0.10.0, minimal and honest.** Bookkeeping (backlog refresh and the three
+   documentation corrections), a CHANGELOG entry for the client fixes and the
+   0.10 wire change, the README install URL, and a short migration note for
+   `type:"error"` → `type:"message"`. The tag waits for one hardware session
+   using the existing `examples/ota`, `examples/upload`, and `examples/basic`
+   plus a small temporary `prsl_stop()` sketch; the install URLs move to
+   `v0.10.0` after the tag. Presentation, the full stability/semver essay, and
+   PlatformIO publishing move to 0.11.
+3. **Test-server preview.** The demo schema JSON, the demo profile, and the
+   look-and-feel iteration. Runs after the client fixes and may overlap with
+   the 0.10 documentation.
+4. **Review checkpoint.** Desktop and narrow widths, every section, every
+   field type, the upload prompt with Save gated, the Wi-Fi countdown, and the
+   message bar. On approval the schema freezes as the firmware contract.
 
-The static showcase deploys from `main` as soon as the demo schema and the
-client fixes are in; it is not tied to the 0.11.0 tag. The 0.11.0 README and
-release notes link to it.
+Later, in a separate plan: `examples/demo`, the static showcase, 0.11.0 docs
+and presentation, the demo hardware session, and the 0.11.0 release.
 
-Bookkeeping runs first, on its own small branch: backlog refresh, version/tag
-decision, and the three documentation corrections above.
+The static showcase deploys from `main` once the firmware and preview schema
+are stable; it is not tied to a tag.
 
 ## Hardware verification checklist (0.11.0)
 
