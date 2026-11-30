@@ -1,3 +1,7 @@
+import asyncio
+
+import pytest
+
 from test_server import demo_profile
 
 SETTINGS = demo_profile.SETTINGS
@@ -30,3 +34,87 @@ def test_contract_values():
     assert ".txt" in notes["accept"]
     assert notes["max_size"] == 2048
     assert [o[0] for o in SETTINGS["led"]["output"][2]["options"]] == ["mono", "rgb"]
+
+
+def make_ctx():
+    sent = []
+
+    async def message(level, text):
+        sent.append((level, text))
+
+    async def broadcast():
+        pass
+
+    ctx = demo_profile.DemoCtx({}, {}, {}, message, broadcast, lambda v: None)
+    return ctx, sent
+
+
+@pytest.fixture(autouse=True)
+def fast_join(monkeypatch):
+    monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 0)
+    monkeypatch.setattr(demo_profile, "JOIN_DELAY", 0)
+
+
+def seeded():
+    demo = demo_profile.DemoRuntime()
+    ctx, sent = make_ctx()
+    demo.seed(ctx.nvs, ctx.applied, ctx.status)
+    return demo, ctx, sent
+
+
+def test_apply_masks_password():
+    demo, ctx, _ = seeded()
+    value, msg = demo.apply("wifi.password", "secret123", ctx)
+    assert value == "********"
+    assert msg is None
+    value, msg = demo.apply("wifi.password", "********", ctx)
+    assert value == "********"
+    value, msg = demo.apply("wifi.password", "short", ctx)
+    assert value == "********"
+    assert "8" in msg
+
+
+def test_apply_inactive_pin_discards():
+    demo, ctx, _ = seeded()
+    ctx.applied["led.output"] = "mono"
+    ctx.applied["led.rgb_pin"] = 4
+    value, msg = demo.apply("led.rgb_pin", 5, ctx)
+    assert value == 4
+    assert msg
+
+
+def test_save_joins_and_5g_fails():
+    async def run(ssid):
+        demo, ctx, sent = seeded()
+        await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": ssid}]}}, ctx)
+        await demo.wait_idle()
+        return ctx, sent
+
+    ctx, sent = asyncio.run(run("Home5G"))
+    assert ctx.status["device.wifi"] == "Failed: not found"
+    assert any("not found" in text for _, text in sent)
+
+    ctx, _ = asyncio.run(run("Home2G"))
+    assert ctx.status["device.wifi"] == "Connected"
+    assert ctx.status["device.home_ip"] == "192.168.1.42"
+
+    ctx, _ = asyncio.run(run(""))
+    assert ctx.status["device.wifi"] == "Idle"
+
+
+def test_upload_save_reset_note():
+    async def run():
+        demo, ctx, sent = seeded()
+        saved_note = ctx.applied["file.contents"]
+        await demo.upload_end("notes.txt", b"hello", ctx)
+        assert ctx.applied["file.contents"] == "hello"
+        assert ctx.applied["file.notes"] == "notes.txt (pending)"
+        await demo.reset(ctx)
+        assert ctx.applied["file.contents"] == saved_note
+        await demo.upload_end("notes.txt", b"hello", ctx)
+        await demo.save({"file": {"contents": ["textarea", "Contents", {"value": "hello"}]}}, ctx)
+        assert ctx.applied["file.notes"] == "notes.txt"
+        await demo.reset(ctx)
+        assert ctx.applied["file.contents"] == "hello"
+
+    asyncio.run(run())
