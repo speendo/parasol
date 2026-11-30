@@ -146,6 +146,10 @@ var parasol = (function () {
           if (cur) setFileLabel(cur, fopts.value);
         } else {
           el.value = fopts.value !== undefined ? fopts.value : '';
+          if (el.type === 'range') {
+            var out = el.parentNode.querySelector('output');
+            if (out) out.textContent = el.value;
+          }
         }
       }
     }

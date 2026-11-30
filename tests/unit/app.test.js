@@ -1023,6 +1023,17 @@ describe('populateFromGroups', () => {
     expect(function () { window.populateFromGroups([]) }).not.toThrow()
     expect(function () { window.populateFromGroups([{ id: 'x' }]) }).not.toThrow()
   })
+
+  it('updates the range output when the value is populated', function () {
+    document.querySelector('#config-form').innerHTML = ''
+    var field = { key: 'brightness', type: 'range', label: 'Brightness',
+      opts: { value: 6, attrs: { min: 0, max: 255 } } }
+    var el = window.createField('led', field, 0)
+    document.querySelector('#config-form').appendChild(el)
+    field.opts.value = 42
+    window.populateFromGroups([{ id: 'led', fields: [field] }])
+    expect(el.querySelector('output').textContent).toBe('42')
+  })
 })
 
 describe('showError / clearStatus', () => {
