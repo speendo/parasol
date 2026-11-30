@@ -1,7 +1,7 @@
 # Demo example, preview, and static showcase
 
 Date: 2026-11-29
-Status: draft for approval — revised after the UX review
+Status: draft for approval
 Target release: 0.11.0 (the 0.10.0 library release is decoupled; see Release sequencing)
 
 ## Why
@@ -150,11 +150,11 @@ Status fields (`is_status`, all in a **Device** section):
 | Wi-Fi | `text` | Idle / Joining / Connected / Failed: reason |
 | RSSI | `number` | STA RSSI, or `0` when not joined |
 
-`Enabled` and `Mode` no longer duplicate "off": the switch is the only way to
-turn the LED off. `Output` selects the driver; both pins stay editable so each
-mode remembers its own wiring. `Auto-join on boot` replaces the earlier "hidden
-network" idea because Arduino's `WiFi.begin()` has no hidden-SSID parameter on
-this core, and a checkbox that does nothing would violate the anti-goal.
+`Enabled` is the only off switch; `Mode` is Solid or Blink. `Output` selects
+the driver; both pins stay editable so each mode remembers its own wiring.
+Hidden networks are not offered: Arduino's `WiFi.begin()` has no hidden-SSID
+parameter on this core, and a checkbox that does nothing would violate the
+anti-goal.
 
 ### Boot
 
@@ -174,8 +174,8 @@ the passphrase is regenerated.
 
 ### Wi-Fi state machine
 
-There is no 30-second deferral. The AP is always up; the device joins its
-network whenever it has credentials and is asked to.
+The AP is always up and a join never replaces it. Joins happen only at boot
+(when auto-join is on) and on Save.
 
 - Boot: join after a 1-second settle delay, if enabled.
 - Save: if the SSID or password changed and credentials are valid, schedule a
@@ -330,9 +330,9 @@ Residual, documented in the README:
 
 ## Client fixes (app.js)
 
-The UX review found that two headline moments — the Wi-Fi join and the file
-upload — currently look broken because of client behavior, not firmware. Four
-small fixes are in scope, each with a test and a gzip measurement.
+Two headline moments — the Wi-Fi join and the file upload — would look broken
+because of client behavior, not firmware. Four small fixes are in scope, each
+with a test and a gzip measurement.
 
 These cannot be solved in the example alone:
 
