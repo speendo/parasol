@@ -1,4 +1,8 @@
 import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -118,3 +122,24 @@ def test_upload_save_reset_note():
         assert ctx.applied["file.contents"] == "hello"
 
     asyncio.run(run())
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CHECK = (
+    "from fastapi.testclient import TestClient\n"
+    "from test_server.main import app\n"
+    "d = TestClient(app).get('/api/settings').json()\n"
+)
+
+
+def test_demo_mode_switches_the_schema():
+    env = dict(os.environ, PARASOL_DEMO="1")
+    code = CHECK + "assert 'led' in d and 'mqtt' not in d, d.keys()\n"
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_default_mode_keeps_the_schema():
+    env = {k: v for k, v in os.environ.items() if k != "PARASOL_DEMO"}
+    code = CHECK + "assert 'mqtt' in d and 'led' not in d, d.keys()\n"
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
