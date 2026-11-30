@@ -24,9 +24,10 @@ built from the same UI.
 1. A complete `examples/demo` PlatformIO project for a classic ESP32 that is
    about the ESP32 itself: join a Wi-Fi network, drive an LED, upload and edit
    a text file, read device status.
-2. All 14 settings field types used exactly once; `radio`/`select`,
+2. All 14 settings field types used at least once; `radio`/`select`,
    `switch`/`checkbox`, and `text`/`textarea` are placed so their differences
-   are visible. `is_status` rows cover the device readouts.
+   are visible. `select` and `number` appear twice: LED output and log level,
+   mono and RGB pins. `is_status` rows cover the device readouts.
 3. Preview the same schema and the same UX in the test server, without
    flashing and without disturbing the e2e fixture schema.
 4. Real behavior on device: Wi-Fi join with an always-available management AP,
@@ -53,8 +54,8 @@ built from the same UI.
   TLS on ESP32 (`beginSecure()` is compiled out), and NVS encryption needs
   eFuse provisioning. Document the residual risk instead.
 - Authentication, multi-user sessions, or an internet-facing deployment.
-- Board-specific peripherals. The LED pin is runtime configuration; color is
-  persisted and printed, because a mono onboard LED cannot show hue.
+- Board-specific peripherals beyond the LED. Both LED drivers are compiled in
+  and the output is a runtime choice; the pins are runtime settings.
 - mDNS, a scan UI, or factory-reset semantics.
 - A hosted backend for the showcase. It is a static site with an in-browser
   mock; no server to run, secure, or pay for.
@@ -115,16 +116,18 @@ be a product.
 
 ### Sections and fields
 
-Settings fields (one per type):
+Settings fields (every type at least once; `select` and `number` twice):
 
 | Section | Field | Type | Default | Effect on device |
 |---|---|---|---|---|
 | Wi-Fi | SSID | `text` | empty | Joins this network on Save |
 | Wi-Fi | Password | `password` | empty (masked) | Joins this network on Save; stored in NVS |
 | Wi-Fi | Auto-join on boot | `checkbox` | on | Joins the saved network at boot |
-| LED | Pin | `number` | 2 | LEDC pin; required, safe-range checked |
-| LED | Brightness | `range` | 128 | PWM duty, 0–255 |
-| LED | Color | `color` | `#ff9500` | Persisted and printed; no RGB LED assumed |
+| LED | Output | `select` | Mono | Mono PWM or RGB (WS2812); switches live |
+| LED | Mono pin | `number` | 2 | PWM pin when Output = Mono |
+| LED | RGB pin | `number` | 4 | WS2812 data pin when Output = RGB |
+| LED | Brightness | `range` | 128 | PWM duty, or scale for the RGB pixel |
+| LED | Color | `color` | `#ff9500` | RGB output only; stored and printed in Mono |
 | LED | Mode | `radio` | Solid | Solid / Blink |
 | LED | Enabled | `switch` | on | Immediately enables/disables the LED |
 | File | Notes | `file` | none | Uploads a `.txt`, max 2 KB |
@@ -148,9 +151,10 @@ Status fields (`is_status`, all in a **Device** section):
 | RSSI | `number` | STA RSSI, or `0` when not joined |
 
 `Enabled` and `Mode` no longer duplicate "off": the switch is the only way to
-turn the LED off. `Auto-join on boot` replaces the earlier "hidden network"
-idea because Arduino's `WiFi.begin()` has no hidden-SSID parameter on this
-core, and a checkbox that does nothing would violate the anti-goal.
+turn the LED off. `Output` selects the driver; both pins stay editable so each
+mode remembers its own wiring. `Auto-join on boot` replaces the earlier "hidden
+network" idea because Arduino's `WiFi.begin()` has no hidden-SSID parameter on
+this core, and a checkbox that does nothing would violate the anti-goal.
 
 ### Boot
 
@@ -212,16 +216,29 @@ The Wi-Fi password is a secret with one owner: the firmware.
 
 ### LED
 
-- LEDC channel 0, 5 kHz, 8-bit. Brightness maps 0–255 to duty.
-- Pin change: detach the old pin, attach the new one, re-apply the duty.
-- `on_set` requires a value and rejects 6–11 (SPI flash), 0/12/15 (boot
-  strapping), and anything outside 0–33. Pin 2 stays allowed because it is the
-  onboard LED on most devkits; help text explains the restriction.
+Both drivers are compiled into one binary; `Output` chooses which one is
+active at runtime. No dependency: Arduino-ESP32 2.0.x provides
+`neopixelWrite()` for the single-wire WS2812 pixel, and LEDC is in the core.
+
+- Mono: LEDC channel 0, 5 kHz, 8-bit; brightness maps 0–255 to duty.
+  `ledcSetup`/`ledcAttachPin` on the Mono pin.
+- RGB: `neopixelWrite(RGB pin, r, g, b)`, with `#rrggbb` parsed once and each
+  channel scaled by brightness.
+- Changing `Output` stops the old driver (detach the PWM pin, or write black to
+  the old pixel), then starts the new one using that mode's pin. Changing a
+  pin stops the old driver first. The inactive pin stays editable and is
+  remembered for when the output is switched; help text says it applies only
+  in that mode. Conditional disabling is not available today: `attrs` is
+  applied once at render and `serialize()` reads disabled inputs, so a
+  `data-disabled-when` client feature would be a separate slice.
+- Both pins share the safety check: require a value and reject 6–11 (SPI
+  flash), 0/12/15 (boot strapping), and anything outside 0–33. Pin 2 stays
+  allowed because it is the onboard LED on most classic devkits; the RGB
+  default is 4.
 - `Mode` is Solid or Blink (500 ms from `loop()`); `Enabled` is the only off
-  switch.
-- Color is persisted, printed to serial, and shown in `status`. The README
-  says plainly that no RGB LED is assumed and that wiring one is the first
-  adaptation exercise.
+  switch. Color affects RGB only and is stored and printed in Mono.
+- The README's "what you need" lists a WS2812 pixel as optional: the Mono
+  default works on a bare devkit, and the RGB output is one select away.
 
 ### File round trip
 
@@ -336,9 +353,9 @@ Both are pre-existing Parasol UI gaps; the demo just makes them visible.
    a reconnect about 8 seconds after a successful reboot POST; if the device
    is not back, the normal retry ladder takes over.
 
-Defaults keep the demo clear of the invalid-field trap: Pin is required with
-min/max, email and URL are optional and empty by default (empty is valid), and
-help text shows a full URL with a scheme.
+Defaults keep the demo clear of the invalid-field trap: both pins are required
+with min/max, email and URL are optional and empty by default (empty is valid),
+and help text shows a full URL with a scheme.
 
 Budget: measure each fix; keep the total at or below +250 gzip. If it
 overshoots, drop fix 4 first (document "reload the page" instead) and re-measure.
@@ -537,7 +554,7 @@ conformance suite.
 
 - File header: what the example is, what it demonstrates, and a short
   "adapt this" guide.
-- One configuration block near the top: AP SSID prefix, default pin, limits,
+- One configuration block near the top: AP SSID prefix, default pins, limits,
   timings, namespace names.
 - Every callback and the Wi-Fi state machine commented with the why, not just
   the what.
@@ -552,9 +569,9 @@ file come before Wi-Fi.
 
 1. What this is — one paragraph; a real ESP32 settings UI to adapt, not a
    product, no login; link the static showcase so readers can try it first.
-2. What you need — classic ESP32 DevKit, USB data cable, GPIO2 LED (onboard on
-   most boards) or an LED + 220 Ω, PlatformIO, a phone/laptop, and optionally
-   a 2.4 GHz WPA2 network.
+2. What you need — classic ESP32 DevKit, USB data cable, the onboard mono LED
+   on GPIO2 (or an LED + 220 Ω), optionally a WS2812 pixel for the RGB output,
+   PlatformIO, a phone/laptop, and optionally a 2.4 GHz WPA2 network.
 3. Before you flash — unauthenticated UI on AP and LAN; AP passphrase on
    serial, stored in NVS; erasing flash changes it (forget the network);
    credentials and notes are stored in plaintext.
@@ -562,7 +579,8 @@ file come before Wi-Fi.
    copy SSID/passphrase (or type `ap`), join, open `http://192.168.4.1`.
 5. First run, each with an observable result:
    - Device rows tick.
-   - LED: brightness changes it; Blink; Save; Reboot; still set.
+   - LED: Mono output, pin 2; brightness changes it; Blink; Save; Reboot;
+     still set. Switch to RGB with a WS2812 on pin 4 to see Color work.
    - File: upload `notes.txt`; the change prompt appears and Save is
      disabled; click Load; the textarea fills; edit; Save; Reboot; persists.
    - Wi-Fi (optional): SSID/password; Save; countdown; page may blip and
@@ -632,9 +650,14 @@ decision, and the three documentation corrections above.
 
 - Boot banner first: chip, MAC, AP SSID/passphrase, IPs.
 - Join the AP with the printed passphrase; open 192.168.4.1.
-- Every section renders; all 14 field types appear once; status rows tick.
-- Bad pin (0, 7, 12, 15, 40) is rejected with a reason; pin 2 drives the LED.
-- Brightness, mode, and enabled take effect; blink is visible.
+- Every section renders; all 14 field types appear; `select` and `number`
+  appear twice; status rows tick.
+- Bad pin (0, 7, 12, 15, 40) is rejected on either pin; mono pin 2 drives the
+  onboard LED.
+- Mono: brightness, mode, and enabled take effect; blink is visible.
+- RGB: switch Output with a WS2812 on pin 4; color, brightness, blink work;
+  switching back stops the pixel and restarts PWM. Edit the inactive pin,
+  switch output, and confirm the stored value takes effect.
 - Wrong Wi-Fi password: `Failed: password`, warning message, AP reachable.
 - Correct credentials + Save: countdown, join, Home IP appears, Wi-Fi status
   Connected; the page reconnects and the stale connection error is gone.
@@ -655,4 +678,5 @@ decision, and the three documentation corrections above.
 Exact labels and help strings, blink period, retry spacing, seed values, the
 sample note text, console parsing details, the test-server hook structure, the
 mock's message timing, and the banner copy. None of these change the shape
-above.
+above. Conditional field disabling (`data-disabled-when`) is deferred until a
+user needs it.
