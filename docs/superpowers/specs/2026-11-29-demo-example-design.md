@@ -226,11 +226,21 @@ active at runtime. No dependency: Arduino-ESP32 2.0.x provides
   channel scaled by brightness.
 - Changing `Output` stops the old driver (detach the PWM pin, or write black to
   the old pixel), then starts the new one using that mode's pin. Changing a
-  pin stops the old driver first. The inactive pin stays editable and is
-  remembered for when the output is switched; help text says it applies only
-  in that mode. Conditional disabling is not available today: `attrs` is
-  applied once at render and `serialize()` reads disabled inputs, so a
-  `data-disabled-when` client feature would be a separate slice.
+  pin stops the old driver first.
+- The inactive pin is guarded in firmware, not just by help text. If its
+  `on_set` sees a value that differs from the stored one, it emits an info
+  message ("Switch LED output to Mono/RGB to change this pin") and **discards**
+  the value by returning `ESP_OK` without writing. The store keeps the old
+  value and the client's ack snaps the widget back. An unchanged value is
+  accepted silently, so a Save that includes all fields never trips the guard.
+- Discard, not rejection: a rejected `on_set` in a save body fails the whole
+  save (`PRSL_SAVE_REJECTED`), while a discard counts as applied and lets the
+  save proceed. This is the library's discard pattern and a useful thing for
+  readers to see.
+- The field still looks editable because the client cannot conditionally
+  disable it; `attrs` is applied once at render and `serialize()` reads
+  disabled inputs. A `data-disabled-when` client feature would be a separate
+  slice, deferred until someone needs a true disabled state.
 - Both pins share the safety check: require a value and reject 6–11 (SPI
   flash), 0/12/15 (boot strapping), and anything outside 0–33. Pin 2 stays
   allowed because it is the onboard LED on most classic devkits; the RGB
@@ -656,8 +666,9 @@ decision, and the three documentation corrections above.
   onboard LED.
 - Mono: brightness, mode, and enabled take effect; blink is visible.
 - RGB: switch Output with a WS2812 on pin 4; color, brightness, blink work;
-  switching back stops the pixel and restarts PWM. Edit the inactive pin,
-  switch output, and confirm the stored value takes effect.
+  switching back stops the pixel and restarts PWM. Editing the inactive pin
+  snaps back with an info message and leaves the stored value unchanged;
+  switching output then uses the stored pin.
 - Wrong Wi-Fi password: `Failed: password`, warning message, AP reachable.
 - Correct credentials + Save: countdown, join, Home IP appears, Wi-Fi status
   Connected; the page reconnects and the stale connection error is gone.
