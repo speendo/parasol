@@ -171,6 +171,8 @@ def build_settings():
             if store_key in applied_store:
                 opts["value"] = applied_store[store_key]
             group[key] = [ftype, flabel, opts]
+        if demo and "label" in fields:
+            group["label"] = fields["label"]
         result[group_id] = group
     return result
 
@@ -204,6 +206,8 @@ def build_status():
                 store_key = group_id + "." + key
                 opts["value"] = status_store.get(store_key, opts.get("value", ""))
             group[key] = [ftype, flabel, opts]
+        if demo and "label" in fields:
+            group["label"] = fields["label"]
         result[group_id] = group
     return result
 
