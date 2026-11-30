@@ -68,6 +68,10 @@ test.describe('status bar messages', () => {
     await page.locator('[name="wifi.ssid"]').fill('StillUsable')
     await page.locator('[name="wifi.password"]').fill('secret')
     await page.locator('[name="wifi.ssid"]').focus()
+    // The open server-change prompt gates Save until the user chooses.
+    await expect(page.locator('#btn-save-apply')).toBeDisabled()
+    await page.locator('#notif-keep').click()
+    await expect(page.locator('#server-changed')).toBeHidden()
     await expect(page.locator('#btn-save-apply')).toBeEnabled({ timeout: 5000 })
   })
 })

@@ -208,6 +208,53 @@ describe('updateUI', () => {
   })
 })
 
+describe('server-change prompt gates Save', function () {
+  beforeEach(function () {
+    document.querySelector('#config-form').innerHTML = '<input name="wifi.ssid" value="old" />'
+    window.__test.groups = [
+      { id: 'wifi', fields: [{ key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'old' } }] },
+    ]
+    window.__test.dirty = false
+    window.__test.formInteracted = true
+    window.__test.localUploading = false
+    window.__test.serverUploading = false
+    window.__test.inFlight = {}
+    window.__test.pending = {}
+    window.__test.recovering = {}
+    window.__test.lastSent = {}
+    document.getElementById('server-changed').hidden = true
+  })
+
+  afterEach(function () {
+    window.hideNotification()
+  })
+
+  function push(value) {
+    window.__test.receiveWSMessage({ data: JSON.stringify({
+      type: 'settings',
+      _meta: { dirty: true },
+      data: { wifi: { ssid: ['text', 'SSID', { value: value }] } },
+    }) })
+  }
+
+  it('disables Save while the external-change prompt is visible', function () {
+    var save = document.getElementById('btn-save-apply')
+    push('new')
+    expect(document.getElementById('server-changed').hidden).toBe(false)
+    expect(save.hidden).toBe(false)
+    expect(save.disabled).toBe(true)
+    window.hideNotification()
+    expect(save.disabled).toBe(false)
+  })
+
+  it('disables Save while the conflict prompt is visible', function () {
+    document.querySelector('[name="wifi.ssid"]').value = 'local'
+    push('new')
+    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
+    expect(document.getElementById('btn-save-apply').disabled).toBe(true)
+  })
+})
+
 describe('createField', () => {
   it('creates text input with attributes', () => {
     var field = window.createField('wifi', {
@@ -856,6 +903,60 @@ describe('beforeunload during upload', function () {
   })
 })
 
+describe('reconnect status', function () {
+  var sock
+  var realWS = window.WebSocket
+
+  beforeEach(function () {
+    window.__test.wsRetries = 0
+    sock = { readyState: 1, close: vi.fn() }
+    window.WebSocket = function () { return sock }
+    window.connectWS()
+  })
+
+  afterEach(function () {
+    window.disconnectWS()
+    window.WebSocket = realWS
+  })
+
+  it('clears the connection error when the socket opens again', function () {
+    sock.onclose()
+    expect(window.__test.wsRetries).toBe(1)
+    expect(document.getElementById('status-bar').textContent).toContain('Connection lost')
+    sock.onopen()
+    expect(window.__test.wsRetries).toBe(0)
+    expect(document.getElementById('status-bar').textContent).toBe('')
+    window.__test.receiveWSMessage({ data: JSON.stringify({ type: 'message', level: 'info', message: 'Saved' }) })
+    expect(document.getElementById('status-bar').textContent).toContain('Saved')
+  })
+})
+
+describe('reboot reconnect', function () {
+  var realWS
+  beforeEach(function () {
+    realWS = window.WebSocket
+    vi.useFakeTimers()
+  })
+  afterEach(function () {
+    window.disconnectWS()
+    window.WebSocket = realWS
+    window.__test.rebooting = false
+    vi.useRealTimers()
+  })
+
+  it('reconnects once after a reboot delay', function () {
+    var created = 0
+    window.WebSocket = function () { created++; return { readyState: 1, close: vi.fn() } }
+    window.__test.rebooting = true
+    window.__test.scheduleRebootReconnect()
+    vi.advanceTimersByTime(7999)
+    expect(created).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(created).toBe(1)
+    expect(window.__test.rebooting).toBe(false)
+  })
+})
+
 describe('addHelperText', function () {
   it('creates small element with aria-describedby', function () {
     var container = document.createElement('div')
@@ -994,6 +1095,17 @@ describe('populateFromGroups', () => {
   it('handles empty fields gracefully', () => {
     expect(function () { window.populateFromGroups([]) }).not.toThrow()
     expect(function () { window.populateFromGroups([{ id: 'x' }]) }).not.toThrow()
+  })
+
+  it('updates the range output when the value is populated', function () {
+    document.querySelector('#config-form').innerHTML = ''
+    var field = { key: 'brightness', type: 'range', label: 'Brightness',
+      opts: { value: 6, attrs: { min: 0, max: 255 } } }
+    var el = window.createField('led', field, 0)
+    document.querySelector('#config-form').appendChild(el)
+    field.opts.value = 42
+    window.populateFromGroups([{ id: 'led', fields: [field] }])
+    expect(el.querySelector('output').textContent).toBe('42')
   })
 })
 

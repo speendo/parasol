@@ -146,6 +146,10 @@ var parasol = (function () {
           if (cur) setFileLabel(cur, fopts.value);
         } else {
           el.value = fopts.value !== undefined ? fopts.value : '';
+          if (el.type === 'range') {
+            var out = el.parentNode.querySelector('output');
+            if (out) out.textContent = el.value;
+          }
         }
       }
     }
@@ -164,8 +168,10 @@ var parasol = (function () {
     var alwaysShow = document.querySelector('meta[name="parasol-always-show-save"]');
     alwaysShow = alwaysShow && alwaysShow.content === '1';
     var showBtn = !locked && (dirty || alwaysShow) && formOk;
+    var bar = document.getElementById('server-changed');
+    var pendingChoice = bar && !bar.hidden;
     btnSaveApply.hidden = !showBtn;
-    btnSaveApply.disabled = !showBtn;
+    btnSaveApply.disabled = !showBtn || pendingChoice;
     btnReset.hidden = !(!locked && showReset && (dirty || alwaysShow));
     btnReset.disabled = locked;
     var nr = document.getElementById('nav-reboot');
@@ -258,10 +264,19 @@ var parasol = (function () {
     configForm.setAttribute('aria-busy', 'true');
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(proto + '//' + location.host + '/api/events');
-    ws.onopen = function () {};
+    ws.onopen = function () { wsRetries = 0; clearStatus(); };
     ws.onmessage = onWSMessage;
     ws.onclose = onWSClose;
     ws.onerror = function () { ws.close(); };
+  }
+
+  /** Reconnect once after a reboot delay. */
+  function scheduleRebootReconnect() {
+    setTimeout(function () {
+      rebooting = false;
+      wsRetries = 0;
+      connectWS();
+    }, 8000);
   }
 
   /** Close the WebSocket and cancel any reconnect timer. */
@@ -873,6 +888,7 @@ var parasol = (function () {
     document.getElementById('notif-keep-local').hidden = true;
     document.getElementById('notif-accept-server').hidden = true;
     bar.hidden = false;
+    updateUI();
   }
 
   /** Show the conflict resolution prompt when both local and server values changed. @param {Array} conflicts */
@@ -887,12 +903,14 @@ var parasol = (function () {
     document.getElementById('notif-accept-server').hidden = false;
     bar.hidden = false;
     footer.classList.add('pending');
+    updateUI();
   }
 
   /** Hide the server-changed notification bar and remove pending style from footer. */
   function hideNotification() {
     document.getElementById('server-changed').hidden = true;
     footer.classList.remove('pending');
+    updateUI();
   }
 
   /** Reset dirty flag, set baseline, update UI - called after successful save.
@@ -1200,8 +1218,10 @@ var parasol = (function () {
         if (isLocked()) return;
         document.getElementById('reboot-dialog').close();
         rebooting = true;
-        postJSON('/api/system/reboot', {}).then(function () {
+        postJSON('/api/system/reboot', {}).then(function (ok) {
+          if (!ok) { rebooting = false; return; }
           statusBar.textContent = 'Rebooting...';
+          scheduleRebootReconnect();
         });
       });
     }
@@ -1639,6 +1659,8 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'serverUploading', { get: function () { return serverUploading; }, set: function (v) { serverUploading = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'fileFields', { get: function () { return fileFields; }, set: function (v) { fileFields = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'onBeforeUnload', { value: onBeforeUnload, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'wsRetries', { get: function () { return wsRetries; }, set: function (v) { wsRetries = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'scheduleRebootReconnect', { value: scheduleRebootReconnect, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'startUpload', { value: startUpload, enumerable: true, configurable: true });
   }
 
