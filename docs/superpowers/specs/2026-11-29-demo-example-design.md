@@ -36,8 +36,9 @@ built from the same UI.
 5. Security layers 1 and 2: WPA2 management AP with a random per-device
    passphrase, and a Wi-Fi password that is masked after apply, never
    rebroadcast, and never logged.
-6. Heavily commented code and a concise README, because users are expected to
-   adapt this example.
+6. Readable, well-commented code and a concise README, because users are
+   expected to adapt this example. Comments explain the non-obvious decisions;
+   the code is no larger than it needs to be.
 7. A drift guard so the preview cannot silently disagree with the firmware.
 8. Fix the four client behaviors that would otherwise make the demo's headline
    moments look broken (see UI fixes).
@@ -565,12 +566,20 @@ conformance suite.
 - File header: what the example is, what it demonstrates, and a short
   "adapt this" guide.
 - One configuration block near the top: AP SSID prefix, default pins, limits,
-  timings, namespace names.
-- Every callback and the Wi-Fi state machine commented with the why, not just
-  the what.
-- No magic numbers outside the configuration block.
-- Comments call out the patterns users should copy: masked secret, undo reset,
-  transactional save, exactly-once ABORT, dirty flag discipline.
+  timings, namespace names. No magic numbers outside it.
+- One file, a handful of static functions, no classes and no generic
+  abstraction. Readable beats exhaustive: the shortest code that shows the
+  behavior, not a framework.
+- Comments only where the reason is not obvious — masked secret, discard,
+  undo reset, transactional save, exactly-once ABORT, dirty discipline. No
+  line-by-line narration and no comment that repeats the code.
+- Reuse one LED apply helper for both outputs and one log helper for serial
+  output. Keep the file around 500 lines including comments; past roughly 600,
+  remove duplication before adding another layer.
+- The serial console is one line parser and one switch, not a command
+  framework. Test hooks (`stop`, `scan`) stay small and labelled.
+- Use the Arduino/IDF APIs directly. Wrap LittleFS, NVS, or LEDC only when the
+  same call sequence repeats.
 
 ### README
 
