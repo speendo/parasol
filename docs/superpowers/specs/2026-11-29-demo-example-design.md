@@ -179,6 +179,11 @@ network whenever it has credentials and is asked to.
   `Joining HomeNet in 5 s…` down to 1 — then calls `WiFi.begin()`. The Save
   response and ack have flushed long before. The final message can be lost
   when the AP changes channel; the durable status row is the source of truth.
+- Saving an empty SSID clears the saved network and returns to Idle. It is the
+  UI equivalent of `forget`, so a mistyped network is never a dead end.
+- A non-empty password shorter than 8 characters is rejected on apply
+  (`8–63` is the WPA2 range); a non-empty SSID with no stored password also
+  fails.
 - Retries: three attempts, 10 seconds apart. `WiFi.setAutoReconnect(false)`;
   the demo owns retries so the AP is not scanned continuously. On failure the
   status reads `Failed: password` / `Failed: not found` / `Failed: timeout`,
@@ -387,6 +392,44 @@ Playwright suites are the regression check.
   AP, the serial console, or the channel blip, so it stays a maintainer review
   tool and is not part of the user-facing README.
 
+### Wi-Fi simulation (both mocks)
+
+The test server and the static mock share one deterministic model, so the
+preview looks like the firmware without real radio state.
+
+State: `Idle`, `Joining`, `Connected`, `Failed`, plus a Home IP.
+
+- Save, not apply, triggers a join, matching the firmware.
+- Empty SSID: clear the saved network, cancel any timer, go `Idle`, emit
+  `Wi-Fi cleared`.
+- Otherwise, if SSID or password changed: emit the 5-second countdown
+  messages, wait 1.5 s, then:
+  - SSID contains `5g` (case-insensitive) → `Failed: not found`, because the
+    ESP32 is 2.4 GHz only;
+  - otherwise → `Connected`, Home IP `192.168.1.42`, and a success message.
+- A non-empty password shorter than 8 characters is rejected on apply with
+  `8–63 characters`; an SSID with no stored password also fails.
+- One attempt is simulated. The firmware's three retries and a genuinely wrong
+  password are hardware behavior and are not faked.
+- Reset (undo) restores the saved Wi-Fi state and cancels a pending countdown.
+  Reboot cancels the timer and leaves the last state; the mock does not
+  simulate a real rejoin.
+- Status pushes update the `Wi-Fi` and `Home IP` rows; messages travel the
+  normal paths (`prsl_message` on device, the test server's broadcaster, the
+  fake socket in the mock).
+- Seeds show `HomeNet`, connected, `192.168.1.42`, so the preview looks
+  configured. The firmware's own default is empty/Idle; the mocks are a
+  showcase, not a boot simulation.
+- Test server: `demo_profile.py` hooks the save body, schedules an `asyncio`
+  task for the countdown, and supplies the status fields. It prints the same
+  lines to its terminal.
+- Static mock: the same state machine in `mock.js`, driven by the fake
+  `fetch` save and `setTimeout`; every transition is also written to
+  `console.log` as simulated serial output.
+
+Covered by the pytest demo smoke and the showcase Playwright test: Idle →
+countdown → Connected, empty SSID → Idle, and the `5g` failure.
+
 ### Drift guard
 
 `scripts/check_demo_schema.py` parses the registration calls in
@@ -482,6 +525,8 @@ conformance suite.
 - Upload a `.txt` → prompt appears, Save disabled; Load → textarea fills; Save
   → label updates; Reset → undo.
 - Reboot → simulated drop and automatic reconnect.
+- Wi-Fi: `Home5G` → countdown, then `Failed: not found`; `HomeNet` →
+  countdown, then `Connected` and a Home IP; empty SSID → `Idle`.
 - DevTools Console shows the simulated serial lines (boot, join, save, upload)
   and never a password.
 - The banner is visible, and the README link resolves after the first deploy.
