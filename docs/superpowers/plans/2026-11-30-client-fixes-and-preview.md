@@ -923,8 +923,8 @@ Expected: both pass; the demo switch is off.
 
 - [ ] **Step 5: Run demo mode manually**
 
-Run: `PARASOL_DEMO=1 .venv/bin/uvicorn test_server.main:app --port 8000`
-Open `http://127.0.0.1:8000`, confirm the six sections and the seeded connected state.
+Run: `PARASOL_DEMO=1 uvicorn test_server.main:app --port 8011`
+Open `http://127.0.0.1:8011`, confirm the six sections and the seeded connected state. (Port 8000 belongs to Playwright's e2e server; `reuseExistingServer` would otherwise run the suite against the demo schema.)
 
 - [ ] **Step 6: Commit**
 
@@ -945,7 +945,7 @@ git commit -m "feat: serve the demo profile behind PARASOL_DEMO"
 
 - [ ] **Step 1: Run the preview**
 
-Run: `PARASOL_DEMO=1 .venv/bin/uvicorn test_server.main:app --port 8000`
+Run: `PARASOL_DEMO=1 uvicorn test_server.main:app --port 8011`
 
 - [ ] **Step 2: Review at both widths**
 
