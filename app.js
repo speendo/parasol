@@ -270,6 +270,15 @@ var parasol = (function () {
     ws.onerror = function () { ws.close(); };
   }
 
+  /** Reconnect once after a reboot delay. */
+  function scheduleRebootReconnect() {
+    setTimeout(function () {
+      rebooting = false;
+      wsRetries = 0;
+      connectWS();
+    }, 8000);
+  }
+
   /** Close the WebSocket and cancel any reconnect timer. */
   function disconnectWS() {
     if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
@@ -1209,8 +1218,10 @@ var parasol = (function () {
         if (isLocked()) return;
         document.getElementById('reboot-dialog').close();
         rebooting = true;
-        postJSON('/api/system/reboot', {}).then(function () {
+        postJSON('/api/system/reboot', {}).then(function (ok) {
+          if (!ok) { rebooting = false; return; }
           statusBar.textContent = 'Rebooting...';
+          scheduleRebootReconnect();
         });
       });
     }
@@ -1649,6 +1660,7 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'fileFields', { get: function () { return fileFields; }, set: function (v) { fileFields = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'onBeforeUnload', { value: onBeforeUnload, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'wsRetries', { get: function () { return wsRetries; }, set: function (v) { wsRetries = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'scheduleRebootReconnect', { value: scheduleRebootReconnect, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'startUpload', { value: startUpload, enumerable: true, configurable: true });
   }
 

@@ -931,6 +931,32 @@ describe('reconnect status', function () {
   })
 })
 
+describe('reboot reconnect', function () {
+  var realWS
+  beforeEach(function () {
+    realWS = window.WebSocket
+    vi.useFakeTimers()
+  })
+  afterEach(function () {
+    window.disconnectWS()
+    window.WebSocket = realWS
+    window.__test.rebooting = false
+    vi.useRealTimers()
+  })
+
+  it('reconnects once after a reboot delay', function () {
+    var created = 0
+    window.WebSocket = function () { created++; return { readyState: 1, close: vi.fn() } }
+    window.__test.rebooting = true
+    window.__test.scheduleRebootReconnect()
+    vi.advanceTimersByTime(7999)
+    expect(created).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(created).toBe(1)
+    expect(window.__test.rebooting).toBe(false)
+  })
+})
+
 describe('addHelperText', function () {
   it('creates small element with aria-describedby', function () {
     var container = document.createElement('div')
