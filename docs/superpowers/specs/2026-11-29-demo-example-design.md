@@ -260,10 +260,17 @@ active at runtime. No dependency: Arduino-ESP32 2.0.x provides
   emit a message. The push opens the server-change prompt, and Save is
   disabled until the user chooses (see Client fixes). **Load** fills the
   textarea with the upload; **Keep** discards it.
-- `Save`: write the textarea value to `/notes.txt` in LittleFS, change the
-  label to `notes.txt`, and confirm on serial and in a message. Save is only
-  possible after the prompt is resolved, so the upload can no longer be
-  overwritten by an accidental click.
+- `Save`: write the textarea value to `/notes.txt` in LittleFS only if it
+  differs from the last saved copy, change the label to `notes.txt`, and
+  confirm on serial and in a message. Save is only possible after the prompt
+  is resolved, so the upload can no longer be overwritten by an accidental
+  click.
+- Flash behavior: the uploaded text lives in a 2 KB RAM buffer, and the
+  textarea value lives in the store (also RAM). LittleFS is written once on
+  Save, never on upload, apply, or the status tick. NVS and LittleFS are
+  separate partitions: settings and the AP passphrase go to NVS, the note
+  never does. Settings still commit to NVS on Save; that is their persistence
+  point.
 - `Reset`: discard the pending upload and reload the last saved file and
   settings. The temp buffer is never written before Save.
 - `ABORT`: discard the temp buffer; never touch `/notes.txt`.
