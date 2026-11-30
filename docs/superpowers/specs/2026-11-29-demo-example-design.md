@@ -92,12 +92,13 @@ built from the same UI.
 
 ## Approaches considered
 
-**A. Preview-first, hand-mirrored profile (chosen).** Add a demo schema and a
-handful of demo behaviors to the test server behind an environment flag,
-iterate the look, then write `examples/demo` to match. A CI script compares the
-structural schema of the two. Cost: two representations and a guard. Benefit:
-matches the requested workflow, keeps the preview fast, and leaves the
-showcase example idiomatic C++.
+**A. Preview-first with a shared schema contract (chosen).** Put the demo
+schema in one JSON file, consumed by the test server and the static showcase,
+and add demo behaviors behind an environment flag. Iterate the look, then write
+`examples/demo` to match. A CI script compares the C registrations to the
+JSON. Cost: two representations (C and JSON) and a guard. Benefit: matches the
+preview-first workflow, keeps the preview fast, avoids Python/JS drift, and
+leaves the showcase example idiomatic C++.
 
 **B. Firmware-first, device as the preview.** One source of truth and no
 drift, but every label or layout change costs a flash, and the work cannot
