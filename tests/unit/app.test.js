@@ -1154,9 +1154,9 @@ describe('showMessage', function () {
   it('shows INFO with the info glyph and no color', function () {
     recv('info', 'Settings saved')
     var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2139 Settings saved')
+    expect(sb.textContent).toBe('\u2139\uFE0F Settings saved')
     expect(sb.style.color).toBe('')
-    expect(document.getElementById('status-live').textContent).toBe('\u2139 Settings saved')
+    expect(document.getElementById('status-live').textContent).toBe('\u2139\uFE0F Settings saved')
   })
 
   it('shows WARNING with the warning glyph in orange', function () {
@@ -1176,23 +1176,23 @@ describe('showMessage', function () {
   it('treats an unknown or missing level as INFO', function () {
     var sb = document.getElementById('status-bar')
     recv('bogus', 'hello')
-    expect(sb.textContent).toBe('\u2139 hello')
+    expect(sb.textContent).toBe('\u2139\uFE0F hello')
     expect(sb.style.color).toBe('')
     recv(undefined, 'again')
-    expect(sb.textContent).toBe('\u2139 again')
+    expect(sb.textContent).toBe('\u2139\uFE0F again')
   })
 
   it('renders a missing message key as an empty status line', function () {
     window.__test.receiveWSMessage({ data: JSON.stringify({
       type: 'message', level: 'info',
     }) })
-    expect(document.getElementById('status-bar').textContent).toBe('\u2139 ')
+    expect(document.getElementById('status-bar').textContent).toBe('\u2139\uFE0F ')
   })
 
   it('renders message text literally, not as markup', function () {
     recv('info', '<img src=x onerror="window.__pwned=1">')
     var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2139 <img src=x onerror="window.__pwned=1">')
+    expect(sb.textContent).toBe('\u2139\uFE0F <img src=x onerror="window.__pwned=1">')
     expect(sb.querySelector('img')).toBe(null)
   })
 
@@ -1200,7 +1200,7 @@ describe('showMessage', function () {
     var sb = document.getElementById('status-bar')
     recv('error', 'bad')
     recv('info', 'ok')
-    expect(sb.textContent).toBe('\u2139 ok')
+    expect(sb.textContent).toBe('\u2139\uFE0F ok')
     expect(sb.style.color).toBe('')
   })
 
@@ -1906,7 +1906,7 @@ describe('handleSaveApply', () => {
 
     resolveFetch({ ok: true })
     await new Promise(function (r) { return setTimeout(r, 0) })
-    expect(document.getElementById('status-bar').textContent).toBe('\u2139 Settings saved')
+    expect(document.getElementById('status-bar').textContent).toBe('\u2139\uFE0F Settings saved')
   })
 
   it('sends pending patch to /api/settings/save', async () => {

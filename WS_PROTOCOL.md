@@ -172,7 +172,7 @@ not stored, carries no `i`, no `_meta`, and no ack.
 ```
 
 `level` is `"info"`, `"warning"`, or `"error"`; an unknown level renders as
-INFO. The browser prefixes `ℹ` / `⚠` / `✖`, colors WARNING amber and ERROR
+INFO. The browser prefixes `ℹ️` / `⚠` / `✖`, colors WARNING amber and ERROR
 red, and offers a dismiss button. The status bar is a polite live region
 (`role="status"`). The device sends ERROR messages for protocol failures:
 invalid JSON, a missing/non-numeric apply `i`, invalid `data`, and a `sync`

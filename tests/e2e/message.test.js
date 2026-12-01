@@ -59,7 +59,7 @@ test.describe('status bar messages', () => {
     await request.post('/api/test/message', {
       data: { level: 'info', message: 'Settings restored' },
     })
-    await expect(page.locator('#status-bar')).toHaveText('\u2139 Settings restored')
+    await expect(page.locator('#status-bar')).toHaveText('\u2139\uFE0F Settings restored')
 
     await expect(page.locator('details#message')).toHaveCount(0)
     await expect(page.locator('#nav-list a[href="#message"]')).toHaveCount(0)

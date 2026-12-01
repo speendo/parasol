@@ -62,7 +62,7 @@ var parasol = (function () {
 
   /** Show a transient INFO/WARNING/ERROR message in the status bar. */
   function showMessage(level, msg) {
-    var icon = '\u2139';
+    var icon = '\u2139\uFE0F';
     var color = '';
     if (level === 'warning') { icon = '\u26a0'; color = 'orange'; }
     else if (level === 'error') { icon = '\u2716'; color = 'var(--pico-color-red)'; }
