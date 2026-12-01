@@ -19,11 +19,11 @@ test.describe('status bar messages', () => {
     })
     expect(res.ok()).toBeTruthy()
 
-    await expect(page.locator('#status-bar')).toHaveText('\u26a0 Wi-Fi changed; reconnect')
+    await expect(page.locator('#status-bar')).toHaveText('\u26a0\uFE0F Wi-Fi changed; reconnect')
     expect(await page.locator('#status-bar').evaluate(function (el) {
       return el.style.color
     })).toBe('orange')
-    await expect(page.locator('#status-live')).toHaveText('\u26a0 Wi-Fi changed; reconnect')
+    await expect(page.locator('#status-live')).toHaveText('\u26a0\uFE0F Wi-Fi changed; reconnect')
     await expect(page.locator('#status-dismiss')).toBeVisible()
     await page.locator('#status-dismiss').click()
     await expect(page.locator('#status-bar')).toBeEmpty()
@@ -40,7 +40,7 @@ test.describe('status bar messages', () => {
       data: { level: 'error', message: 'Could not write config' },
     })
 
-    await expect(page.locator('#status-bar')).toHaveText('\u2716 Could not write config')
+    await expect(page.locator('#status-bar')).toHaveText('\u2716\uFE0F Could not write config')
     expect(await page.locator('#status-bar').evaluate(function (el) {
       return el.style.color
     })).toBe('var(--pico-color-red)')

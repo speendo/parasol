@@ -55,7 +55,7 @@ sub-spec and is based on `main` after the scope docs landed.
 - [x] **`prsl_message(level, message)`.** Broadcast a transient user message
   with INFO / WARNING / ERROR levels. Wire:
   `{"type":"message","level":"info|warning|error","message":"..."}`. The
-  client adds `ℹ️` / `⚠` / `✖` and colors warning/error. Protocol failures
+  client adds `ℹ️` / `⚠️` / `✖️` and colors warning/error. Protocol failures
   keep using `type:"error"`. Branch: `feature/0.10-message-api`.
 - [x] **`examples/secure` cookie lock.** Login/logout pages, shared password,
   in-RAM session token, `HttpOnly; SameSite=Strict` cookie, header-time guard

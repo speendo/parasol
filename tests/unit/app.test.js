@@ -1162,14 +1162,14 @@ describe('showMessage', function () {
   it('shows WARNING with the warning glyph in orange', function () {
     recv('warning', 'Wi-Fi changed; reconnect')
     var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u26a0 Wi-Fi changed; reconnect')
+    expect(sb.textContent).toBe('\u26a0\uFE0F Wi-Fi changed; reconnect')
     expect(sb.style.color).toBe('orange')
   })
 
   it('shows ERROR with the error glyph in red', function () {
     recv('error', 'Could not write config')
     var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2716 Could not write config')
+    expect(sb.textContent).toBe('\u2716\uFE0F Could not write config')
     expect(sb.style.color).toBe('var(--pico-color-red)')
   })
 
@@ -1207,7 +1207,7 @@ describe('showMessage', function () {
   it('renders a protocol error frame as an ERROR message', function () {
     recv('error', 'Missing apply id')
     var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2716 Missing apply id')
+    expect(sb.textContent).toBe('\u2716\uFE0F Missing apply id')
     expect(sb.style.color).toBe('var(--pico-color-red)')
   })
 
@@ -1237,7 +1237,7 @@ describe('showMessage', function () {
 
     recv('warning', 'x')
 
-    expect(document.getElementById('status-bar').textContent).toBe('\u26a0 x')
+    expect(document.getElementById('status-bar').textContent).toBe('\u26a0\uFE0F x')
     expect(window.__test.inFlight['wifi.ssid']).toBe(true)
     expect(window.__test.lastSent['wifi.ssid']).toBe('mine')
     expect(window.__test.pending[7]).toBeDefined()
