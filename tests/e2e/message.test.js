@@ -5,7 +5,7 @@ test.beforeEach(async ({ request }) => {
 })
 
 test.describe('status bar messages', () => {
-  test('a warning message shows the warning glyph in amber', async ({ page, request }) => {
+  test('a warning message shows the warning glyph in warning color', async ({ page, request }) => {
     await page.goto('/')
     await page.waitForSelector('#config-form:not([aria-busy])')
     await expect(page.locator('details#wifi')).toBeVisible()
@@ -22,7 +22,10 @@ test.describe('status bar messages', () => {
     await expect(page.locator('#status-bar')).toHaveText('\u26a0\uFE0F Wi-Fi changed; reconnect')
     expect(await page.locator('#status-bar').evaluate(function (el) {
       return el.style.color
-    })).toBe('orange')
+    })).toBe('var(--prsl-warning-color)')
+    expect(await page.locator('#status-bar').evaluate(function (el) {
+      return getComputedStyle(el).color !== getComputedStyle(document.body).color
+    })).toBe(true)
     await expect(page.locator('#status-live')).toHaveText('\u26a0\uFE0F Wi-Fi changed; reconnect')
     await expect(page.locator('#status-dismiss')).toBeVisible()
     await page.locator('#status-dismiss').click()
@@ -31,7 +34,7 @@ test.describe('status bar messages', () => {
     await expect(page.locator('#status-dismiss')).toBeHidden()
   })
 
-  test('an error message shows the error glyph in red', async ({ page, request }) => {
+  test('an error message shows the error glyph in danger color', async ({ page, request }) => {
     await page.goto('/')
     await page.waitForSelector('#config-form:not([aria-busy])')
     await expect(page.locator('details#wifi')).toBeVisible()
@@ -43,7 +46,10 @@ test.describe('status bar messages', () => {
     await expect(page.locator('#status-bar')).toHaveText('\u2716\uFE0F Could not write config')
     expect(await page.locator('#status-bar').evaluate(function (el) {
       return el.style.color
-    })).toBe('var(--pico-color-red)')
+    })).toBe('var(--prsl-danger-color)')
+    expect(await page.locator('#status-bar').evaluate(function (el) {
+      return getComputedStyle(el).color !== getComputedStyle(document.body).color
+    })).toBe(true)
   })
 
   test('a message adds no group and leaves the form usable', async ({ page, request }) => {

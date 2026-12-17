@@ -1116,10 +1116,10 @@ describe('showError / clearStatus', () => {
     sb.style.color = ''
   })
 
-  it('showError sets status bar text and red color', () => {
+  it('showError sets status bar text and danger color', () => {
     window.showError('Something failed')
     expect(document.getElementById('status-bar').textContent).toBe('Something failed')
-    expect(document.getElementById('status-bar').style.color).toBe('var(--pico-color-red)')
+    expect(document.getElementById('status-bar').style.color).toBe('var(--prsl-danger-color)')
   })
 
   it('clearStatus resets status bar', () => {
@@ -1159,18 +1159,18 @@ describe('showMessage', function () {
     expect(document.getElementById('status-live').textContent).toBe('\u2139\uFE0F Settings saved')
   })
 
-  it('shows WARNING with the warning glyph in orange', function () {
+  it('shows WARNING with the warning glyph in warning color', function () {
     recv('warning', 'Wi-Fi changed; reconnect')
     var sb = document.getElementById('status-bar')
     expect(sb.textContent).toBe('\u26a0\uFE0F Wi-Fi changed; reconnect')
-    expect(sb.style.color).toBe('orange')
+    expect(sb.style.color).toBe('var(--prsl-warning-color)')
   })
 
-  it('shows ERROR with the error glyph in red', function () {
+  it('shows ERROR with the error glyph in danger color', function () {
     recv('error', 'Could not write config')
     var sb = document.getElementById('status-bar')
     expect(sb.textContent).toBe('\u2716\uFE0F Could not write config')
-    expect(sb.style.color).toBe('var(--pico-color-red)')
+    expect(sb.style.color).toBe('var(--prsl-danger-color)')
   })
 
   it('treats an unknown or missing level as INFO', function () {
@@ -1208,7 +1208,7 @@ describe('showMessage', function () {
     recv('error', 'Missing apply id')
     var sb = document.getElementById('status-bar')
     expect(sb.textContent).toBe('\u2716\uFE0F Missing apply id')
-    expect(sb.style.color).toBe('var(--pico-color-red)')
+    expect(sb.style.color).toBe('var(--prsl-danger-color)')
   })
 
   it('ignores the removed type:"error" frame', function () {
