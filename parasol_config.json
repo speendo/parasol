@@ -3,5 +3,14 @@
   "logo": "/logo.png",
   "favicon": "/favicon.ico",
   "always_show_save": false,
-  "ack_timeout_ms": 5000
+  "ack_timeout_ms": 5000,
+  "colors": {
+    "--pico-primary": "light-dark(#007a50, #00b478)",
+    "--pico-primary-background": "#007a50",
+    "--pico-primary-underline": "light-dark(#007a5080, #00b47880)",
+    "--pico-primary-hover": "light-dark(#005f3d, #00cc88)",
+    "--pico-primary-hover-background": "light-dark(#006d46, #00895a)",
+    "--pico-primary-focus": "light-dark(#00a66e80, #00b47860)",
+    "--pico-text-selection-color": "light-dark(#00a66e40, #00b47830)"
+  }
 }

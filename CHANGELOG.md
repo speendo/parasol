@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- UI: replace archived Pico CSS 2.1.1 with the maintained Blades CSS Pico fork v3.1.4. Keep the `/pico.jade.min.css` path; add configurable `colors` in `parasol_config.json` with Jade defaults, plus semantic `--prsl-warning-color`/`--prsl-danger-color` tokens.
+
 ## 0.10.0
 - New `prsl_message(level, message)`: broadcast a transient INFO / WARNING / ERROR line to every connected browser. Not stored, no ack, no effect on dirty state. The text is capped at `PRSL_MSG_MAX` (512 bytes); longer text returns `ESP_ERR_INVALID_ARG` before any allocation.
 - Client: messages render in the status bar with `ℹ️` / `⚠️` / `✖️`, WARNING in amber and ERROR in red. The bar is a polite live region (`role="status"`) and carries a dismiss button. `clearError()` is renamed `clearStatus()`; a message arriving during a save is no longer erased by the save completing.
