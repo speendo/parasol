@@ -11,7 +11,6 @@ var parasol = (function () {
   var serverDialog = document.getElementById('server-dialog');
   var serverApply = document.getElementById('server-apply');
   var serverKeep = document.getElementById('server-keep');
-  var footer = document.querySelector('footer');
   var btnSaveApply = document.getElementById('btn-save-apply');
   var btnReset = document.getElementById('btn-reset');
 
@@ -50,15 +49,15 @@ var parasol = (function () {
 
   /** Write a status row and the plain-word live region. */
   function setStatus(level, msg) {
-    var icons = { info: '\u2139\uFE0F', warning: '\u26a0\uFE0F', error: '\u2716\uFE0F' };
-    var labels = { info: 'Info', warning: 'Warning', error: 'Error' };
-    if (!icons[level]) level = 'info';
+    if (level !== 'warning' && level !== 'error') level = 'info';
     var text = msg || '';
     statusRow.hidden = !text;
     statusRow.setAttribute('data-level', text ? level : '');
-    statusIcon.textContent = text ? (icons[level] || icons.info) : '';
+    var icons = { info: '\u2139\uFE0F', warning: '\u26a0\uFE0F', error: '\u2716\uFE0F' };
+    var labels = { info: 'Info', warning: 'Warning', error: 'Error' };
+    statusIcon.textContent = text ? icons[level] : '';
     statusText.textContent = text;
-    statusLive.textContent = text ? (labels[level] || labels.info) + ': ' + text : '';
+    statusLive.textContent = text ? labels[level] + ': ' + text : '';
     statusDismiss.hidden = !text;
   }
 
@@ -70,11 +69,6 @@ var parasol = (function () {
   /** Clear the status row and its live region. */
   function clearStatus() {
     setStatus('', '');
-  }
-
-  /** Show a transient INFO/WARNING/ERROR message in the status row. */
-  function showMessage(level, msg) {
-    setStatus(level, msg);
   }
 
   /**
@@ -176,9 +170,8 @@ var parasol = (function () {
     var alwaysShow = document.querySelector('meta[name="parasol-always-show-save"]');
     alwaysShow = alwaysShow && alwaysShow.content === '1';
     var showBtn = !locked && (dirty || alwaysShow) && formOk;
-    var pendingChoice = serverDialog && serverDialog.open;
     btnSaveApply.hidden = !showBtn;
-    btnSaveApply.disabled = !showBtn || pendingChoice;
+    btnSaveApply.disabled = !showBtn || serverDialog.open;
     btnReset.hidden = !(!locked && showReset && (dirty || alwaysShow));
     btnReset.disabled = locked;
     var nr = document.getElementById('nav-reboot');
@@ -432,7 +425,7 @@ var parasol = (function () {
   function onWSMessage(event) {
     var msg = JSON.parse(event.data);
     if (msg.type === 'status') { processStatus(msg.data); return; }
-    if (msg.type === 'message') { showMessage(msg.level, msg.message); return; }
+    if (msg.type === 'message') { setStatus(msg.level, msg.message); return; }
     wsRetries = 0;
     if (msg.type === 'ack') { onAck(msg); return; }
     if (msg.type !== 'settings' && !msg._meta && !(typeof __DEV__ === 'undefined' || __DEV__)) return;
@@ -503,22 +496,18 @@ var parasol = (function () {
     syncFileLabels(data);
 
     if (ownUpload) {
-      var og = ownUpload.key.split('.');
-      var pushedField = data[og[0]] && data[og[0]][og[1]];
-      if (pushedField) {
-        var pushedLabel = pushedField[2] ? pushedField[2].value : undefined;
-        if (String(pushedLabel) !== String(ownUpload.label)) {
-          var sameForm = JSON.stringify(serialize()) === JSON.stringify(ownUpload.snapshot);
-          ownUpload = null;
-          if (sameForm) {
-            updateAV(data);
-            applyAV();
-            syncLS();
-            dirty = metaVal(msg, 'dirty', '_dirty') === true;
-            configForm.removeAttribute('aria-busy');
-            updateUI();
-            return;
-          }
+      var pushedField = resolveNested(data, ownUpload.key.split('.'));
+      if (pushedField && String(pushedField[2] ? pushedField[2].value : '') !== String(ownUpload.label)) {
+        var sameForm = JSON.stringify(serialize()) === JSON.stringify(ownUpload.snapshot);
+        ownUpload = null;
+        if (sameForm) {
+          updateAV(data);
+          applyAV();
+          syncLS();
+          dirty = metaVal(msg, 'dirty', '_dirty') === true;
+          configForm.removeAttribute('aria-busy');
+          updateUI();
+          return;
         }
       }
     }
@@ -556,49 +545,42 @@ var parasol = (function () {
       applyAV();
       syncLS();
       resetInProgress = false;
-      if (serverDialog && serverDialog.open) finishServerDialog();
+      if (serverDialog.open) finishServerDialog();
       configForm.removeAttribute('aria-busy');
       return;
     }
 
-    var oldRows = {};
+    var prevRows = {};
     for (var pi = 0; pi < pendingServer.length; pi++) {
-      oldRows[pendingServer[pi].key] = pendingServer[pi];
+      prevRows[pendingServer[pi].key] = pendingServer[pi];
     }
-    var keys = {};
-    for (var pk in oldRows) keys[pk] = true;
-    for (var ck in changedFields) keys[ck] = true;
-
+    for (var ck in changedFields) {
+      if (!(ck in prevRows)) prevRows[ck] = {};
+    }
     var nextRows = [];
-    var resolved = [];
-    for (var key in keys) {
+    for (var key in prevRows) {
       var parts = key.split('.');
       var field = findField(parts[0], parts[1]);
       if (!field) continue;
       var sGroup = data[parts[0]];
       var sField = sGroup && sGroup[parts[1]];
-      var serverVal;
-      if (sField && sField instanceof Array && sField.length >= 3 && sField[2]) {
-        serverVal = sField[2].value;
-      } else if (oldRows[key]) {
-        serverVal = oldRows[key].server;
-      } else {
-        continue;
-      }
+      var serverVal = sField instanceof Array && sField.length >= 3 && sField[2]
+        ? sField[2].value : prevRows[key].server;
+      if (serverVal === undefined) continue;
       var local = readFormValue(parts);
       if (local === undefined) continue;
       if (String(local) === String(serverVal)) {
-        resolved.push({ key: key, server: serverVal });
+        field.opts.value = serverVal;
+        lastSent[key] = serverVal;
+        if (baseline) baseline[key] = serverVal;
       } else {
         nextRows.push({ key: key, label: field.label, local: local, server: serverVal });
       }
     }
 
     if (nextRows.length > 0) {
-      if (resolved.length) syncResolved(resolved);
       showServerChanges(nextRows);
-    } else if (serverDialog && serverDialog.open) {
-      if (resolved.length) syncResolved(resolved);
+    } else if (serverDialog.open) {
       finishServerDialog();
     } else {
       applyAV();
@@ -927,53 +909,35 @@ var parasol = (function () {
     return el.value;
   }
 
+  function appendCell(tr, text) {
+    var td = document.createElement('td');
+    td.textContent = text;
+    tr.appendChild(td);
+  }
+
   /** Update the open server-change dialog with the current local/server rows. */
   function showServerChanges(rows) {
     pendingServer = rows;
     var tbody = document.getElementById('server-dialog-rows');
-    while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+    tbody.innerHTML = '';
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
       var parts = row.key.split('.');
       var field = findField(parts[0], parts[1]);
-      var localText = row.local == null ? '' : String(row.local);
-      var serverText = row.server == null ? '' : String(row.server);
-      if (field && field.type === 'password') {
-        localText = '********';
-        serverText = '********';
-      }
+      var mask = field && field.type === 'password';
       var tr = document.createElement('tr');
-      var tdLabel = document.createElement('td');
-      tdLabel.textContent = row.label;
-      var tdLocal = document.createElement('td');
-      tdLocal.textContent = localText;
-      var tdServer = document.createElement('td');
-      tdServer.textContent = serverText;
-      tr.appendChild(tdLabel);
-      tr.appendChild(tdLocal);
-      tr.appendChild(tdServer);
+      appendCell(tr, row.label);
+      appendCell(tr, mask ? '********' : row.local == null ? '' : String(row.local));
+      appendCell(tr, mask ? '********' : row.server == null ? '' : String(row.server));
       tbody.appendChild(tr);
     }
     if (!serverDialog.open) serverDialog.showModal();
     updateUI();
   }
 
-  /** Resolve rows that now match the local value without touching other edits. */
-  function syncResolved(resolved) {
-    for (var i = 0; i < resolved.length; i++) {
-      var key = resolved[i].key;
-      var parts = key.split('.');
-      var field = findField(parts[0], parts[1]);
-      if (!field) continue;
-      field.opts.value = resolved[i].server;
-      lastSent[key] = resolved[i].server;
-      if (baseline) baseline[key] = resolved[i].server;
-    }
-  }
-
   /** Close the server-change dialog and clear its pending rows. */
   function finishServerDialog() {
-    if (serverDialog && serverDialog.open) serverDialog.close();
+    if (serverDialog.open) serverDialog.close();
     pendingServer = [];
     updateUI();
   }
@@ -1016,7 +980,7 @@ var parasol = (function () {
 
   /** Handle the Save button click: POST pending changes to /api/settings/save. */
   function handleSaveApply() {
-    if (serverDialog && serverDialog.open) return;
+    if (serverDialog.open) return;
     var changes = getPending();
     var count = 0;
     for (var k in changes) count++;
@@ -1324,11 +1288,9 @@ var parasol = (function () {
         document.getElementById('reboot-dialog').close();
       });
     }
-    if (serverApply) serverApply.addEventListener('click', applyServerChanges);
-    if (serverKeep) serverKeep.addEventListener('click', keepMine);
-    if (serverDialog) {
-      serverDialog.addEventListener('cancel', function (e) { e.preventDefault(); });
-    }
+    serverApply.addEventListener('click', applyServerChanges);
+    serverKeep.addEventListener('click', keepMine);
+    serverDialog.addEventListener('cancel', function (e) { e.preventDefault(); });
   }
 
   /**
