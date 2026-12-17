@@ -16,17 +16,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COLOR_KEY_RE = re.compile(r"^--[a-z][a-z0-9-]*$")
 
 def render_color_css(colors):
-    if not colors:
+    if colors is None:
         return ""
     if not isinstance(colors, dict):
         raise ValueError("colors must be an object")
+    if not colors:
+        return ""
     parts = []
     for key, value in colors.items():
-        if not isinstance(key, str) or not COLOR_KEY_RE.match(key):
+        if not isinstance(key, str) or not COLOR_KEY_RE.fullmatch(key):
             raise ValueError("invalid color variable name: %r" % (key,))
         if not isinstance(value, str) or not value.strip():
             raise ValueError("invalid value for %s" % key)
-        if any(c in ";{}<>\n\r" or ord(c) < 32 for c in value):
+        if any(c in ";{}<>\n\r" or ord(c) < 32 or 0x7f <= ord(c) <= 0x9f for c in value):
             raise ValueError("invalid value for %s" % key)
         parts.append(key + ":" + value.strip())
     return ":root{" + ";".join(parts) + "}"
