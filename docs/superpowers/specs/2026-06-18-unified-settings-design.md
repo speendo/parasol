@@ -4,6 +4,12 @@
 > by `2026-11-11-client-ack-correlation-design.md`. This document is kept for
 > history; its ten-case echo model no longer matches the code.
 
+> **Superseded in 0.11 (2026-12-17):** the external-update notification bar,
+> Load/Keep buttons, conflict prompt, and "Keep all local"/"Accept all server"
+> controls are replaced by the server-change dialog and footer status row in
+> `2026-12-17-message-row-and-change-dialog-design.md`. The old markup and
+> behavior below are kept for history.
+
 ## Guiding Constraints
 
 The server is an ESP32 with constrained RAM, flash storage, and CPU. All design

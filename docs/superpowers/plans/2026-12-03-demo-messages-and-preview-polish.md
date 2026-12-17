@@ -10,7 +10,7 @@
 
 **Tech Stack:** vanilla JS (ES5 style, `function`), Blades Pico fork v3.1.4 (vendored as `pico.jade.min.css`), FastAPI + pytest, vitest + jsdom, Playwright, ESP32 asset pipeline (`scripts/generate_assets.py`).
 
-**Spec:** `docs/superpowers/specs/2026-11-29-demo-example-design.md` plus the **Agreed Decisions** below (the spec does not yet describe the message redesign). CSS/color prerequisite already merged: `docs/superpowers/specs/2026-12-17-blades-css-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-17-message-row-and-change-dialog-design.md` (authoritative for the message row, dialog, upload suppression, and preview fixes), plus the dated addenda in `docs/superpowers/specs/2026-11-29-demo-example-design.md` and the other superseded specs. CSS/color prerequisite already merged: `docs/superpowers/specs/2026-12-17-blades-css-design.md` (dated addendum applied).
 
 ## Global Constraints
 
@@ -31,14 +31,15 @@
    - **Keep mine** sends the current form values for those rows only (WS apply), preserving the old "Keep" semantics.
    - There is no per-row choice.
 3. **Save stays disabled while the dialog is open.** The modal already blocks pointer/keyboard access; `disabled` is defense in depth and preserves the existing Save-gate tests (Task 3 of the 2026-11-30 plan). Gate on `serverDialog.open`, not a visible bar.
-4. **Same-tab upload suppression.** When a local upload starts, store `ownUpload = {key, snapshot}` where `key` is the file field's key (e.g. `file.notes`) and `snapshot = serialize()`. On the next settings push:
-   - push contains `ownUpload.key` **and** `serialize() === snapshot` → apply the push silently (`applyAV(); syncLS()`), skip the dialog, keep the server's dirty flag (Save remains), clear `ownUpload`;
-   - form changed → keep the edit, show the dialog, clear `ownUpload`;
-   - abort/failure/timeout → clear `ownUpload`;
+4. **Same-tab upload suppression.** When a local upload starts, store `ownUpload = {key, snapshot, label}` where `key` is the file field's store key (e.g. `file.notes`), `snapshot = serialize()`, and `label` is the current file-field AV value. Upload broadcasts during `_meta.uploading` and the PUT `finally` block carry the **old** file label and must not consume the flag. On a settings push:
+   - key absent from a partial push, or the pushed file-field value still equals `ownUpload.label` → ignore the push for suppression; leave `ownUpload` set;
+   - uploaded push arrives (pushed file-field value differs from `label`) **and** `serialize() === snapshot` → call `updateAV(data)` first, then apply silently (`applyAV(); syncLS()`), skip the dialog, keep the server's dirty flag (Save remains), clear `ownUpload`;
+   - uploaded push arrives but the form changed → clear `ownUpload`, keep the edit, take the normal dialog path;
+   - abort/failure/timeout/any `finishUpload()` result other than `'Uploaded'` → clear `ownUpload`; success leaves it for the matching push;
    - other tabs never set the flag, so they get the dialog.
 5. **Footer status row:** `[icon] [message] [×]`, fixed icon column (`aria-hidden`), fixed top-right close (never moves with text length), message wraps and takes the middle. Accent and left border use the level token (`--prsl-info-color` / `--prsl-warning-color` / `--prsl-danger-color`); message text stays neutral. `#status-live` carries plain words (`Info: …` / `Warning: …` / `Error: …`).
 6. **Demo message path and server-change demo:** new `Demo` group with a `level` radio (`None/Info/Warning/Error`), `text`, and a `change` checkbox (`Simulate server change`). On Save: while `level` is not None, emit `prsl_message(level, text)`; leave the level selected (choose None to stop); if `change` is checked, change `owner.email` to a unique demo value **after** the saved snapshot, emit an info line, and push. Leave `change` checked so the user can trigger another change; unchecking stops it (resetting it server-side would create a spurious checkbox row in the dialog). The 5G join failure remains the natural warning path; the Demo group provides the deliberate error path and the only in-demo way to open the server-change dialog.
-7. **Straight fixes:** uptime help “Refreshed every 3 seconds”; drifting RSSI; phone pattern `[0-9+() -]{7,20}` with `inputmode=tel`, `maxlength=20`; leave the URL scheme requirement and help as-is.
+7. **Straight fixes:** uptime help “Refreshed every 3 seconds”; drifting RSSI while Connected (stays `0` when Idle/Failed); phone pattern `[0-9+()\-]{7,20}` with `inputmode=tel`, `maxlength=20`; leave the URL scheme requirement and help as-is.
 8. **No preview-only toolbar.** The Demo group is the cross-platform path; the firmware plan implements it later. The HTML renderer needs no new code.
 
 ## Blades Pico Usage
@@ -49,11 +50,11 @@
 
 ## Review Focus
 
-- **Save gate:** a dialog open disables Save; closing enables it; no stuck state after Apply/Keep. Programmatic Save must not bypass it.
+- **Save gate:** a dialog open disables Save; closing enables it; no stuck state after Apply/Keep. Programmatic Save must not bypass it (`handleSaveApply()` guards `serverDialog.open`).
 - **Live table:** a second push updates/removes rows and closes the dialog when empty; values render as text (no XSS); password masks never leak.
 - **All-or-nothing scope:** Apply server leaves a lower-down local edit dirty and visible; Keep mine sends only the rows.
 - **Same-tab upload:** untouched textarea → no dialog, contents + label applied, Save visible; edited textarea → dialog; abort/cancel → no dialog; another tab → dialog.
-- **Footer row:** close stays top-right for short and long messages; icon is not part of the announced text; colours are legible in light and dark themes.
+- **Footer row:** close stays top-right for short and long messages; icon is not part of the announced text; icon accent and left border use the level token; colours are legible in light and dark themes.
 - **Demo message and change:** the message fires on Save while a level is selected; `None` emits nothing; the checkbox stays checked and each Save produces a new email value that opens the dialog; Reset restores the old email; 19 fields / 6 groups / radio and checkbox twice.
 - **Budget:** `app.min.js` ≤ 8,259 gzip (8,092 baseline; +167 headroom); assets in sync.
 
@@ -80,7 +81,7 @@ def test_uptime_help_and_phone_pattern():
     assert "3 seconds" in STATUS["device"]["uptime"][2]["help"]
     phone = SETTINGS["owner"]["phone"][2]
     assert phone["attrs"]["inputmode"] == "tel"
-    assert phone["attrs"]["pattern"] == "[0-9+() -]{7,20}"
+    assert phone["attrs"]["pattern"] == "[0-9+()\\-]{7,20}"
     assert phone["attrs"]["maxlength"] == 20
 ```
 
@@ -93,7 +94,7 @@ Expected: FAIL — no `help` on uptime, no `attrs` on phone.
 
 ```json
 "uptime": ["text", "Uptime", {"value": "0s", "help": "Refreshed every 3 seconds"}],
-"phone": ["tel", "Phone", {"value": "", "help": "Optional; digits, spaces, +, -, ( )", "attrs": {"inputmode": "tel", "pattern": "[0-9+() -]{7,20}", "maxlength": 20, "placeholder": "+1 555 0100"}}]
+"phone": ["tel", "Phone", {"value": "", "help": "Optional; digits, spaces, +, -, ( )", "attrs": {"inputmode": "tel", "pattern": "[0-9+()\\-]{7,20}", "maxlength": 20, "placeholder": "+1 555 0100"}}]
 ```
 
 - [ ] **Step 4: Run the test**
@@ -115,7 +116,7 @@ git commit -m "test: document the uptime tick and constrain the phone field"
 - Modify: `test_server/test_demo.py`
 
 **Interfaces:**
-- Produces: `DemoRuntime.status()["rssi"]` moves in `-58..-52` on each call; `DemoRuntime._tick` increments.
+- Produces: `DemoRuntime.status()["rssi"]` moves in `-58..-52` on each call while Connected and returns `0` when Idle/Failed; `DemoRuntime._tick` increments.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -125,6 +126,12 @@ def test_status_rssi_drifts():
     values = {demo.status()["rssi"] for _ in range(4)}
     assert len(values) > 1
     assert all(-58 <= v <= -52 for v in values)
+
+
+def test_status_rssi_is_zero_when_not_connected():
+    demo, ctx, _ = seeded()
+    demo.wifi = "Failed: not found"
+    assert demo.status()["rssi"] == 0
 
 
 def test_status_shape_is_stable():
@@ -146,11 +153,14 @@ In `status()`:
 
 ```python
 self._tick += 1
-rssi = -55 + ((self._tick * 5) % 7) - 3
+if self.wifi == "Connected":
+    rssi = -55 + ((self._tick * 5) % 7) - 3
+else:
+    rssi = 0
 return {"wifi": self.wifi, "home_ip": self.home_ip, "rssi": rssi, "heap": "180 KB"}
 ```
 
-`seed()` may leave `_tick` alone; the first tick is 1. The status broadcaster calls `status()` every 3 s, so the value moves on each tick.
+The non-Connected branch stays `0`, matching the schema's “RSSI, or 0 when not joined”. `seed()` may leave `_tick` alone; the first tick is 1. The status broadcaster calls `status()` every 3 s, so the value moves on each tick.
 
 - [ ] **Step 4: Run the tests**
 
@@ -254,7 +264,7 @@ Expected: FAIL — no `demo` group; no emit.
 
 - [ ] **Step 4: Implement the emit and simulated change in `DemoRuntime.save`**
 
-Add `self._change_count = 0` in `__init__`. After the note commit, snapshot, then simulate the server change **after** the snapshot so Reset restores the old email:
+Add `self._change_count = 0` in `__init__`. In `save()`, after the existing `file.contents` → `file.notes` label update and immediately **before** the existing `self.saved = dict(ctx.applied)` snapshot, add the following block. The message emits on Save; the simulated change happens **after** the snapshot so Reset restores the old email:
 
 ```python
 level = ctx.applied.get("demo.level", "none")
@@ -277,9 +287,9 @@ if simulate:
 
 The server's demo save branch broadcasts after `demo.save`, so the simulated email is pushed. Neither the level nor the checkbox is reset: the client form still shows the selected values, and a server-side reset would appear as a spurious radio/checkbox row in the dialog. The user chooses None or unchecks to stop. The pushed email is not in the saved snapshot, so Reset restores the old value.
 
-- [ ] **Step 5: Update the spec addendum**
+- [ ] **Step 5: Verify the spec addendum**
 
-Append under “Sections and fields” (date it 2026-12-03): a Demo section with the three fields (`level`, `text`, `change`), the per-Save message and simulated server change, and a note that the 0.11 firmware plan must register the same fields and emit `prsl_message()` from `loop()`. Do not rewrite the historical table.
+The dated 2026-12-03 Demo-group addendum is already recorded under “Sections and fields” in `docs/superpowers/specs/2026-11-29-demo-example-design.md` (three fields: `level`, `text`, `change`; per-Save message and simulated server change; firmware plan must register the same fields and emit `prsl_message()` from `loop()`). Confirm it matches this task; do not rewrite the historical table or old body.
 
 - [ ] **Step 6: Run the tests**
 
@@ -345,6 +355,8 @@ it('hides an empty status row', function () {
 
 Keep the literal-markup test but assert `#status-text.textContent` and no `img`.
 
+Then migrate **every** remaining `#status-bar` reference in `tests/unit/app.test.js` (grep for `status-bar`): connection/reconnect, `postJSON`, `syncThen`, `processSettings`, `init`, WS reconnect, save/reject routing, status message routing, footer visibility, and any others. Tests that directly set `status-bar.textContent` are only seeding a status line; replace them with `window.clearStatus()`/`window.showError(...)` or set the full row state (`#status-text`, `#status-row.hidden`/`data-level`) rather than leaving the row out of sync. No `#status-bar` reference should remain in tests or setup.
+
 - [ ] **Step 2: Run and verify failure**
 
 Run: `npx vitest run tests/unit/app.test.js -t "status row"`
@@ -380,7 +392,7 @@ In the existing `:root` block, keep the current warning/danger tokens and `{{COL
 
 Do not add `--psl-*` variables or a separate `prefers-color-scheme` block; the existing tokens use `light-dark()` and are overridable through `parasol_config.json`'s `colors` map.
 
-CSS — replace the current `footer .container`, `#status-bar`, `#status-bar:empty`, and `footer:has(#status-bar:empty)` rules with:
+CSS — remove the old `footer` flex rule and replace the current `footer .container`, `#status-bar`, `#status-bar:empty`, and `footer:has(#status-bar:empty)` rules with:
 
 ```css
 .footer-stack { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; width: 100%; }
@@ -399,11 +411,13 @@ CSS — replace the current `footer .container`, `#status-bar`, `#status-bar:emp
 #status-row[data-level="info"] { --status-color: var(--prsl-info-color); }
 #status-row[data-level="warning"] { --status-color: var(--prsl-warning-color); }
 #status-row[data-level="error"] { --status-color: var(--prsl-danger-color); }
-#status-icon { font-size: 1.1em; line-height: 1.2; }
+#status-icon { color: var(--status-color, var(--prsl-info-color)); font-size: 1.1em; line-height: 1.2; }
 #status-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-#status-dismiss { /* keep the ghost styles from the current commit */ justify-self: end; }
+#status-dismiss { /* keep the existing ghost/circular styles from index.html */ justify-self: end; }
 footer:not(:has(.footer-actions button:not([hidden]))):has(#status-row[hidden]) { display: none; }
 ```
+
+`#status-icon` takes the level accent; `#status-text` stays the neutral inherited colour. Keep the existing `#status-dismiss` ghost/circular hit-area rules and add only `justify-self: end`. Blades Pico's `[hidden] { display: none !important }` keeps the dismiss button hidden when empty; the explicit `#status-row[hidden]` rule is needed because `#status-row` sets `display: grid`.
 
 - [ ] **Step 4: Implement `setStatus`**
 
@@ -432,11 +446,11 @@ function showError(msg) { setStatus('error', msg); }
 function clearStatus() { setStatus('', ''); }
 ```
 
-Remove the old inline `statusBar.style.color` logic; the CSS token owns it. Update every `statusBar` reference: the reboot handler (`setStatus('info', 'Rebooting...')`), `postJSON`, `onWSClose`, and `createRetryButton`, which currently does `document.getElementById('status-bar').after(btn)` — anchor it to `statusRow` instead.
+Remove the old inline `statusBar.style.color` logic; the CSS token owns it. Replace the element refs at the top (`statusBar` → `statusRow`, plus `statusIcon`/`statusText`). Update every production reference: the `init()` guard (`!statusBar` → `!statusRow`), the reboot handler (`statusBar.textContent = 'Rebooting...'` → `setStatus('info', 'Rebooting...')`), and `createRetryButton()` (`document.getElementById('status-bar').after(btn)` → `statusRow.after(btn)`). `postJSON` and `onWSClose` already call `showError`/`clearStatus` and need no direct change.
 
 - [ ] **Step 5: Update `tests/setup.js`**
 
-Replace the old `#status-bar`/`#status-dismiss` markup with the new row moved inside `#status-row`; keep `#status-live`. Leave the old `#server-changed` bar in `tests/setup.js` until Task 5; the status tests do not use it, and the prompt tests still need it.
+Replace the old `#status-bar` and standalone `#status-dismiss` markup with the new footer/status-row markup from Step 3 (dismiss moved inside `#status-row`), and keep `#status-live` where it is. Leave the old `#server-changed` bar in `tests/setup.js` until Task 5; the status tests do not use it, and the prompt tests still need it.
 
 - [ ] **Step 6: Run the unit suite**
 
@@ -445,7 +459,7 @@ If `HTMLDialogElement.showModal` is missing in jsdom, add the polyfill from Task
 
 - [ ] **Step 7: Update the message e2e**
 
-`tests/e2e/message.test.js`: replace `#status-bar` with `#status-text`; assert `#status-row[data-level]`, the icon text, `#status-live` plain words, the dismiss visibility/click, and the dismiss stays in the right column (e.g. `boundingBox().x` greater than the text's `x` for both short and long messages). Assert the computed `border-left-color` is not empty.
+`tests/e2e/message.test.js`: replace `#status-bar` with `#status-text`; assert `#status-row[data-level]`, the icon text, `#status-live` plain words, the dismiss visibility/click, and the dismiss stays in the right column (e.g. `boundingBox().x` greater than the text's `x` for both short and long messages). Assert the computed `border-left-color` and icon `color` are not empty and match the level token. Also check `#status-live` contains plain `Warning: …` words without the icon.
 
 Also migrate the existing `#status-bar` assertions in `tests/e2e/app.test.js` (empty status after save, `Rebooting...`) and `tests/e2e/ack.test.js` (`Rejected: Reject`) to `#status-text` / `#status-row`.
 
@@ -472,8 +486,9 @@ git commit -m "feat: give transient messages a fixed status row"
 
 **Interfaces:**
 - Produces: `#server-dialog` (`<dialog>`), `#server-dialog-title`, `#server-dialog-table tbody`, `#server-apply`, `#server-keep`.
-- `showServerChanges(rows)` where `rows = [{key, group, label, local, server}]`; `rows` are only fields whose `String(local) !== String(server)`.
-- `applyServerChanges()` writes only the rows; `keepMine()` sends only the rows.
+- Canonical row shape: `{ key: "wifi.ssid", label, local, server }` (`key` is always the flat store key; derive `parts = key.split('.')` for `findField`/`readFormValue`). `rows` include only fields whose `String(local) !== String(server)`.
+- `showServerChanges(rows)` updates/opens the dialog; `applyServerChanges()` writes only the rows; `keepMine()` sends only the rows.
+- `pendingServer = []` holds the current rows; `serverDialog` is the `<dialog>` element ref.
 
 - [ ] **Step 1: Write the failing unit tests**
 
@@ -512,10 +527,15 @@ it('keeps mine by sending only the rows', function () {
 it('disables Save while the dialog is open and re-enables after', function () {
   // open dialog -> Save.disabled true; apply -> false
 })
+
+it('ignores programmatic Save while the dialog is open', function () {
+  // spy on fetch, open dialog, call handleSaveApply(); no POST is made
+})
 ```
 
 Also add:
-- a live-update test: open with one row, push a second changed field, assert two rows; push the server value equal to the local value, assert the row disappears and the dialog closes when empty;
+- a live-update test: open with one row, push a second changed field, assert two rows; push the server value equal to the local value, assert the row disappears and the dialog closes when empty, and assert that resolved key's `lastSent`/baseline updated while another lower local edit remains pending;
+- keep an existing coincidental-sync unit case: a push whose value equals the local value with no dialog open performs the silent apply/sync (`lastSent` updates, no dialog);
 - a password-masking test for a non-`wifi.password` password field: both columns show `********`;
 - edge tests: Escape (`cancel` event) and backdrop clicks do not close the dialog; Save stays disabled while open and re-enables after Apply/Keep; Apply server preserves a lower local edit; Keep mine sends only the rows;
 - an XSS test: server value `<img src=x onerror=...>` appears as text and `querySelector('img')` is null.
@@ -532,7 +552,7 @@ Expected: FAIL — no dialog.
   <article>
     <header><h2 id="server-dialog-title">Server settings changed</h2></header>
     <p>These fields changed on the server while you were here.</p>
-    <table>
+    <table id="server-dialog-table">
       <thead><tr><th>Field</th><th>Yours</th><th>Server</th></tr></thead>
       <tbody id="server-dialog-rows"></tbody>
     </table>
@@ -557,16 +577,39 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
 
 - [ ] **Step 4: Implement the dialog logic**
 
-`updateUI`: replace `var pendingChoice = bar && !bar.hidden` with `var pendingChoice = serverDialog && serverDialog.open;` (keep `btnSaveApply.disabled = !showBtn || pendingChoice`).
+Add element refs for `serverDialog`, `serverApply`, and `serverKeep`; include `serverDialog` in the `init()` guard. `updateUI`: replace `var pendingChoice = bar && !bar.hidden` with `var pendingChoice = serverDialog && serverDialog.open;` (keep `btnSaveApply.disabled = !showBtn || pendingChoice`). In `handleSaveApply()`, add an early guard before reading pending changes:
 
-`onWSMessage`: maintain `pendingServer = []`. After `updateAV(data)` and `syncFileLabels`, recompute rows for the union of `pendingServer` keys and `changedFields` keys against the latest `data` payload. For each key, resolve the field and latest server value from `data` (if the key is absent from a partial push, keep the existing row's server value); read local with `readFormValue`; drop the row when `String(local) === String(server)`. If rows remain, call `showServerChanges(rows)` to update the open dialog; if none remain and the dialog is open, call `finishServerDialog()` to close it. This keeps already-shown rows live when a later push resolves or changes them.
+```js
+if (serverDialog && serverDialog.open) return;
+```
 
-Remove `externalFields`/`conflicts`, `showExternalNotification`, `showConflictPrompt`, `hideNotification`, and `pendingConflicts`. Also remove the old `<mark id="server-changed">` markup, its four `notif-*` buttons/handlers, `.sticky-bar.pending` and `#server-changed[hidden]` CSS, `footer.classList` pending toggles, and the old test exports (`showExternalNotification`, `showConflictPrompt`, `hideNotification`). Remove the old markup from `tests/setup.js` once tests are migrated.
+This blocks programmatic Save while the dialog is open, not just the disabled button.
+
+`wireButtons`: wire `#server-apply` to `applyServerChanges` and `#server-keep` to `keepMine`. Register `serverDialog.addEventListener('cancel', function (e) { e.preventDefault(); })` once here so Esc never closes it; do not add a backdrop-close handler (native `<dialog>` backdrop clicks do not close it).
+
+`onWSMessage`: keep the existing `changedFields` computation and early return when it is empty. After `updateAV(data)`, add the dialog state machine:
+
+1. **Reset branch first** (preserve existing behavior): if `resetInProgress`, do `applyAV(); syncLS(); resetInProgress = false;`, close the dialog if open via `finishServerDialog()`, remove `aria-busy`, and return. A Reset broadcast must not open the dialog.
+2. **Recompute rows** from the union of `pendingServer` keys and `changedFields` keys:
+   - index the existing `pendingServer` rows by flat `key`;
+   - for each union key: `parts = key.split('.')`; `field = findField(parts[0], parts[1])`; skip if missing;
+   - latest server value: use `data[parts[0]][parts[1]][2].value` when present; if absent from a partial push, keep the existing row's `server` value; skip if neither;
+   - `local = readFormValue(parts)`; skip if `undefined`;
+   - if `String(local) === String(server)`, record `{key: key, server: server}` in `resolved` and drop the row; otherwise push `{key: key, label: field.label, local: local, server: server}` to `nextRows`.
+3. **If `nextRows.length > 0`**: if the dialog is already open, sync the `resolved` keys (see below) so a vanishing row does not leave stale `lastSent`/baseline; then call `showServerChanges(nextRows)` (updates table and opens if needed).
+4. **Else if the dialog is open**: sync the `resolved` keys, then `finishServerDialog()`. This closes the dialog when its last row resolves.
+5. **Else (no rows, dialog not open)**: keep the existing silent coincidental-sync behavior: `applyAV(); syncLS()`. This preserves the existing `onWSMessage` Case 4 test (`lastSent` updates, no dialog).
+
+`syncResolved(resolved)`: for each `{key, server}` entry, derive `parts = key.split('.')`, find the field, set `field.opts.value = server`, set `lastSent[key] = server`, and if `baseline` exists set `baseline[key] = server`. Do not call whole-form `setBaseline()` or repopulate unrelated fields, so lower-down local edits stay pending/Save-visible. (The form value already equals `server` for resolved keys, so no widget rewrite is needed; if a control needs normalizing, `populateFromGroups([{ id: parts[0], fields: [field] }])` touches only that field.)
+
+After any branch, remove `aria-busy` from `configForm`; `showServerChanges`/`finishServerDialog`/`applyAV` own `updateUI()`.
+
+Remove `externalFields`/`conflicts`, `showExternalNotification`, `showConflictPrompt`, `hideNotification`, and `pendingConflicts`. Also remove the old `<mark id="server-changed">` markup, its four `notif-*` buttons/handlers, `.sticky-bar.pending` and `#server-changed[hidden]` CSS, `footer.classList` pending toggles, and the old test exports (`showExternalNotification`, `showConflictPrompt`, `hideNotification`). The `footer` ref and `init()` guard can be dropped if no longer referenced; otherwise leave them only if still needed by other code. Remove the old markup from `tests/setup.js` once tests are migrated.
 
 `showServerChanges(rows)`:
-- set `pendingServer = rows` and rebuild the tbody with `document.createElement` and `textContent` (`label`, `local`, `server`); look up the field with `findField(group, key)` and if `field.type === 'password'`, render `********` in both value columns;
+- set `pendingServer = rows` and rebuild the `#server-dialog-rows` tbody with `document.createElement` and `textContent` (`label`, `local`, `server`); derive `parts = row.key.split('.')`, look up `field = findField(parts[0], parts[1])`, and if `field.type === 'password'`, render `********` in both value columns;
 - `if (!serverDialog.open) serverDialog.showModal()`;
-- `serverDialog.addEventListener('cancel', function (e) { e.preventDefault(); })` once.
+- call `updateUI()` after opening/updating so Save is disabled while the dialog is open.
 
 `applyServerChanges()` — the baseline is a flat `key → value` object (`setBaseline()` sets `baseline = serialize()`); never call the whole-form `setBaseline()` here:
 
@@ -586,21 +629,33 @@ function applyServerChanges() {
 }
 ```
 
-`finishServerDialog()` closes the dialog, clears `pendingServer`, and calls `updateUI()`. A lower-down local edit keeps its old baseline entry and therefore remains pending/Save-visible.
+`finishServerDialog()` closes the dialog (if open), clears `pendingServer`, and calls `updateUI()`. A lower-down local edit keeps its old baseline entry and therefore remains pending/Save-visible.
 
 `keepMine()`:
-- for each pending row, `sendToServer(key, readFormValue(parts))` (file fields excluded); close; clear; `updateUI()`.
 
-Wire `#server-apply`/`#server-keep`.
+```js
+function keepMine() {
+  for (var i = 0; i < pendingServer.length; i++) {
+    var row = pendingServer[i];
+    var parts = row.key.split('.');
+    var field = findField(parts[0], parts[1]);
+    if (!field || field.type === 'file') continue;
+    sendToServer(row.key, readFormValue(parts));
+  }
+  finishServerDialog();
+}
+```
+
+`finishServerDialog()` supplies the close/clear/`updateUI()` after sending. File fields are excluded defensively even though pushed rows are non-file fields.
 
 - [ ] **Step 5: Update the test suites**
 
 Migrate or delete the old prompt/bar tests:
 - `tests/unit/app.test.js`: `server-change prompt gates Save`, `notif-keep sends each field via WS instead of direct AV mutation`, `notif-keep-local sends only conflicting fields`, `settings push during visible prompt`, and the `onWSMessage` cases/assertions that reference `#server-changed`/`#notif-*`/`pendingConflicts` → dialog/table assertions.
-- `tests/e2e/app.test.js` “shows notification on external change” and “Load button accepts server change” → `#server-dialog`, `#server-apply`; assert the table row contents. Remove `#notif-*` selectors.
-- `tests/e2e/ack.test.js` `#server-changed` hidden checks → `#server-dialog` hidden checks.
-- `tests/e2e/message.test.js` external-change test → dialog; the info message test no longer touches the prompt.
-- Add e2e coverage: Apply server preserves a lower local edit; Keep mine sends only the row; Save disabled while open; Escape/backdrop do not close.
+- `tests/e2e/app.test.js` “shows notification on external change” and “Load button accepts server change” → `#server-dialog`, `#server-apply`; assert the table row contents. Also migrate “Keep button preserves local value” to `#server-keep`. Remove `#notif-*` selectors.
+- `tests/e2e/ack.test.js` `#server-changed` hidden checks → `#server-dialog` hidden checks (`toBeHidden()` works because the closed dialog is display:none; do not assert a `hidden` attribute).
+- `tests/e2e/message.test.js`: the info message test must not try to fill or focus form fields while the modal dialog is open—split it or resolve the dialog first. Move the external-change prompt assertion to its own test that opens the dialog, verifies the message row is still visible, clicks `#server-keep` or `#server-apply`, and verifies the dialog closes.
+- Add e2e coverage: Apply server preserves a lower local edit; Keep mine sends only the row; Save disabled while open; Escape/backdrop do not close. For “Keep mine sends only the row”, read `/api/test/apply-log` (clear it before the test or read after the preceding apply settles) and assert the only key added is the dialog row's key, e.g. `wifi.ssid`.
 
 - [ ] **Step 6: Run and verify**
 
@@ -628,8 +683,9 @@ git commit -m "feat: confirm server changes in a live dialog"
 - Modify: `package.json` (the `test:e2e:demo` script and the `test` chain)
 
 **Interfaces:**
-- `ownUpload = { key: <file store key>, snapshot: serialize() }` or `null`.
-- Consumed on the first settings push after the upload that contains `ownUpload.key`.
+- `ownUpload = { key: <file store key>, snapshot: serialize(), label: <current file-field AV value> }` or `null`.
+- Not consumed by the upload's intermediate `_meta.uploading`/PUT-`finally` broadcasts (they still carry the old file label); consumed on the first settings push whose file-field value differs from `ownUpload.label`.
+- Dev-only `window.__test` accessors for `ownUpload` (getter/setter) and `finishUpload` so unit tests can inspect/trigger them.
 
 - [ ] **Step 1: Add the demo e2e harness and write the failing tests**
 
@@ -654,28 +710,59 @@ export default defineConfig({
 
 Add to `package.json`: `"test:e2e:demo": "playwright test -c playwright.demo.config.js"`, and append `&& npm run test:e2e:demo` to `test`. Put these tests in `tests/e2e-demo/upload.test.js`; do not add them to `tests/e2e/`, which runs the default schema.
 
-Add a test-only `POST /api/test/reset-demo` endpoint in `test_server/main.py` (404 when not in demo mode): clear `nvs_store`/`applied_store`/`status_store`, create a fresh `DemoRuntime`, call `seed(...)`, set `_dirty = False`, cancel any pending join via the fresh runtime, and broadcast settings. Both demo test files' `beforeEach` should call `/api/test/reset-uploads` and `/api/test/reset-demo` (not only `/api/settings/reset`, which restores the last saved snapshot and would retain demo controls saved by an earlier test).
+Add a test-only `POST /api/test/reset-demo` endpoint in `test_server/main.py` (404 when not in demo mode; since the module-level `demo` is `None` outside demo mode, check `if demo is None: raise HTTPException(404)`). In the endpoint: `global demo`; cancel/quiesce the **old** runtime's pending join task (`demo._cancel_join()` and clear its `_join_task`), clear `nvs_store`/`applied_store`/`status_store` and `_apply_log`, create a fresh `DemoRuntime`, assign it to `demo`, call `demo.seed(nvs_store, applied_store, status_store)`, set `_dirty = False`, and `await broadcast_settings()`. Both demo test files' `beforeEach` should call `/api/test/reset-uploads` and `/api/test/reset-demo` (not only `/api/settings/reset`, which restores the last saved snapshot and would retain demo controls saved by an earlier test). Add a pytest for the endpoint (using the existing `PARASOL_DEMO=1` subprocess pattern) covering reset and the 404 in default mode.
+
+`tests/e2e-demo/upload.test.js`:
 
 ```js
+import { test, expect } from '@playwright/test'
+
+const NOTES = Buffer.from('hello')
+
+test.beforeEach(async ({ request }) => {
+  await request.post('/api/test/reset-uploads')
+  await request.post('/api/test/reset-demo')
+})
+
+async function uploadNotes(page) {
+  await page.goto('/#file')
+  await page.waitForSelector('#config-form:not([aria-busy])')
+  await page.setInputFiles('[name="file.notes"]', {
+    name: 'notes.txt', mimeType: 'text/plain', buffer: NOTES,
+  })
+  await page.locator('#file\\.notes-upload').click()
+}
+
 test('own upload applies silently and keeps Save', async ({ page }) => {
-  // upload notes.txt, wait for the server push
+  await uploadNotes(page)
+  await expect(page.locator('#file\\.notes-msg')).toHaveText('Uploaded')
+  await expect(page.locator('[name="file.contents"]')).toHaveValue('hello')
   await expect(page.locator('#server-dialog')).toBeHidden()
-  await expect(page.locator('textarea[name="file.contents"]')).toHaveValue('hello')
   await expect(page.locator('#btn-save-apply')).toBeVisible()
 })
 
-test('editing the textarea during a slow upload shows the dialog', async ({ page }) => {
-  // use /api/test/upload-delay; type while the PUT is in flight; then release
-  await expect(page.locator('#server-dialog')).toBeVisible()
+test('editing the textarea during a slow upload shows the dialog', async ({ page, request }) => {
+  await request.post('/api/test/upload-delay', { data: { ms: 1500 } })
+  await uploadNotes(page)
+  await expect.poll(async function () {
+    return (await (await request.get('/api/test/upload-state')).json()).uploading
+  }, { timeout: 5000 }).toBe(true)
+  await page.locator('[name="file.contents"]').fill('edited during upload')
+  await expect(page.locator('#server-dialog')).toBeVisible({ timeout: 10000 })
   await expect(page.locator('#server-dialog tbody')).toContainText('Contents')
 })
 
 test('a second tab still gets the dialog', async ({ page, context }) => {
-  // upload from page1; page2 sees the dialog
+  const page2 = await context.newPage()
+  await page2.goto('/#file')
+  await page2.waitForSelector('#config-form:not([aria-busy])')
+  await uploadNotes(page)
+  await expect(page2.locator('#server-dialog')).toBeVisible({ timeout: 10000 })
+  await expect(page2.locator('#server-dialog tbody')).toContainText('Contents')
 })
 ```
 
-Add a unit test: `startUpload` sets `ownUpload`; `finishUpload('Upload cancelled')` clears it; a push whose data lacks the key does not consume it.
+Add unit tests in `tests/unit/app.test.js`: `startUpload` sets `ownUpload` with `{key, snapshot, label}`; `finishUpload('Upload cancelled')` and other failure strings clear it (`finishUpload('Uploaded')` does not); a push lacking the key does not consume it; a push with the old file label (the `_meta.uploading` intermediate broadcast) does not consume it and opens no dialog; the upload-complete push (new label) consumes it, updates `file.contents`/label via `updateAV`+`applyAV`, keeps Save visible, and opens no dialog; with an edited textarea snapshot it clears the flag and opens the dialog. Expose the dev-only `__test` hooks before writing these tests.
 
 - [ ] **Step 2: Run and verify failure**
 
@@ -684,41 +771,59 @@ Expected: FAIL — the dialog appears on a same-tab upload.
 
 - [ ] **Step 3: Implement the flag**
 
+Declare `var ownUpload = null;` near the other client state.
+
 In `startUpload(key)`, before the POST:
 
 ```js
-ownUpload = { key: key, snapshot: serialize() };
+ownUpload = { key: key, snapshot: serialize(), label: avOf(key) };
 ```
 
-In `finishUpload(f, msg)` when the upload failed/cancelled (not on success), set `ownUpload = null`.
+`avOf(key)` returns the current file-field AV value (e.g. `notes.txt`); `serialize()` excludes file fields, so `label` is needed to distinguish the upload's intermediate broadcasts from the completed upload push.
 
-In `onWSMessage`, immediately before building `changedFields` (after `syncFileLabels`):
+In `finishUpload(f, msg)`: if `msg !== 'Uploaded'` set `ownUpload = null` (covers Upload failed, Upload cancelled, HTTP errors, device restarting/timeout, etc.). On success (`'Uploaded'`), leave `ownUpload` for the matching server push; the push may arrive before or after the XHR response.
+
+In `onWSMessage`, after `syncFileLabels(data)` and immediately before building `changedFields`:
 
 ```js
-var suppressOwn = false;
 if (ownUpload) {
   var og = ownUpload.key.split('.');
-  var pushed = data[og[0]] && data[og[0]][og[1]];
-  if (pushed) {
-    if (JSON.stringify(serialize()) === JSON.stringify(ownUpload.snapshot)) suppressOwn = true;
-    ownUpload = null;
+  var pushedField = data[og[0]] && data[og[0]][og[1]];
+  if (pushedField) {
+    var pushedLabel = pushedField[2] ? pushedField[2].value : undefined;
+    if (String(pushedLabel) !== String(ownUpload.label)) {
+      var sameForm = JSON.stringify(serialize()) === JSON.stringify(ownUpload.snapshot);
+      ownUpload = null;
+      if (sameForm) {
+        updateAV(data);
+        applyAV();
+        syncLS();
+        dirty = metaVal(msg, 'dirty', '_dirty') === true;
+        configForm.removeAttribute('aria-busy');
+        updateUI();
+        return;
+      }
+    }
   }
-}
-if (suppressOwn) {
-  applyAV();
-  syncLS();
-  dirty = metaVal(msg, 'dirty', '_dirty') === true;
-  configForm.removeAttribute('aria-busy');
-  updateUI();
-  return;
 }
 ```
 
-`applyAV()` writes the server values (including the uploaded textarea and file label via `syncFileLabels`); `dirty` keeps Save visible. If the form changed, the snapshot check fails and the normal dialog path runs.
+Key points:
+- If the push lacks `ownUpload.key`, do nothing (leave `ownUpload` set).
+- If the pushed file-field value still equals `ownUpload.label`, this is an intermediate upload/lock broadcast (including the `_meta.uploading` true/false pushes and the PUT `finally` push), so ignore it for suppression and leave `ownUpload` set.
+- Only when the file-field value changes (upload completed) consume `ownUpload`. If the form is unchanged since upload start, `updateAV(data)` copies the uploaded values (including `file.contents` and label) into the AV, then `applyAV()` writes them to the DOM, `syncLS()` refreshes lastSent, and `dirty` keeps Save visible. If the form changed (snapshot mismatch), fall through to the normal dialog path (the edit is preserved and shown).
+- Do not test only `data[group][key]` existence: full settings pushes always contain the file field, including the intermediate broadcasts.
+
+Add dev-only hooks in the existing `if (typeof __DEV__ === 'undefined' || __DEV__)` `window.__test` block:
+
+```js
+Object.defineProperty(window.__test, 'ownUpload', { get: function () { return ownUpload; }, set: function (v) { ownUpload = v; }, enumerable: true, configurable: true });
+Object.defineProperty(window.__test, 'finishUpload', { value: finishUpload, enumerable: true, configurable: true });
+```
 
 - [ ] **Step 4: Update the upload message copy**
 
-In `DemoRuntime.upload_end`, change `"notes.txt uploaded — click Load or Keep"` to `"notes.txt uploaded — Save to keep"`. Update the spec's file-round-trip sentence if it still says Load/Keep.
+In `DemoRuntime.upload_end`, change `"notes.txt uploaded — click Load or Keep"` to `"notes.txt uploaded — Save to keep"`. The historical spec sentence is superseded by the dated addendum in `docs/superpowers/specs/2026-11-29-demo-example-design.md`; do not rewrite old body text.
 
 - [ ] **Step 5: Run and verify**
 
@@ -729,7 +834,7 @@ Run the manual demo preview and verify no dialog after a same-tab upload.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add app.js app.min.js src/prsl_assets.c src/prsl_assets.h test_server/demo_profile.py tests/unit/app.test.js tests/e2e-demo/upload.test.js playwright.demo.config.js package.json
+git add app.js app.min.js src/prsl_assets.c src/prsl_assets.h test_server/demo_profile.py test_server/main.py test_server/test_demo.py tests/unit/app.test.js tests/e2e-demo/upload.test.js playwright.demo.config.js package.json
 git commit -m "fix: apply a same-tab upload without a misleading prompt"
 ```
 
@@ -743,7 +848,16 @@ git commit -m "fix: apply a same-tab upload without a misleading prompt"
 
 - [ ] **Step 1: Add the test**
 
+Include the demo reset `beforeEach` (same as `tests/e2e-demo/upload.test.js`, using `request.post('/api/test/reset-uploads')` and `request.post('/api/test/reset-demo')`):
+
 ```js
+import { test, expect } from '@playwright/test'
+
+test.beforeEach(async ({ request }) => {
+  await request.post('/api/test/reset-uploads')
+  await request.post('/api/test/reset-demo')
+})
+
 test('the Demo group fires a warning on Save', async ({ page }) => {
   await page.goto('/')
   await page.locator('#demo summary').click()
@@ -787,7 +901,7 @@ git commit -m "test: cover the demo warning and server-change paths"
 **Files:**
 - Modify: `app.min.js`, `src/prsl_assets.c/h`
 - Modify: `CHANGELOG.md` (existing `## Unreleased` section only; leave `0.10.0` untouched)
-- Modify: `docs/superpowers/specs/2026-11-29-demo-example-design.md` (dated client addendum)
+- Verify (or update if implementation drifted) the dated addenda in `docs/superpowers/specs/2026-12-17-message-row-and-change-dialog-design.md` and `docs/superpowers/specs/2026-11-29-demo-example-design.md`
 
 - [ ] **Step 1: Measure**
 
@@ -799,11 +913,11 @@ gzip -9 -c app.min.js | wc -c
 ```
 
 Expected: gzip ≤ **8,259**. If above, apply the trim list, in this order, and re-measure:
-1. Drop the per-row local/server cell wrapping CSS; keep plain cells.
-2. Use two columns (`Field | Value`) for the common case, only add “Yours” when it differs.
-3. Shorten the dialog copy.
-4. Reuse the existing dialog markup instead of a second `<dialog>`.
-5. If still over, stop for a budget decision; do not silently exceed the cap.
+1. Shorten the dialog copy and/or demo help text.
+2. Remove duplicated lookups/helper code or long string literals in the new JS without changing behavior.
+3. If still over, stop for a budget decision; do not silently exceed the cap.
+
+Do not change the required `Field | Yours | Server` table columns, the all-or-nothing buttons, or Agreed Decision 1 to get under the cap.
 
 - [ ] **Step 2: Full suite**
 
@@ -823,14 +937,14 @@ Add bullets to the existing `## Unreleased` section (below the CSS/colors bullet
 - the preview schema fixes,
 - the measured JS size and the gzip delta from 8,092.
 
-Also add a dated addendum to `docs/superpowers/specs/2026-11-29-demo-example-design.md` describing the footer status row, the server-change `<dialog>` with live comparison table and all-or-nothing actions, same-tab upload suppression, and the removal of the old top banner/Load/Keep prompt. Do not rewrite the historical body.
+The dated spec addenda are already recorded in `docs/superpowers/specs/2026-12-17-message-row-and-change-dialog-design.md` and the superseded specs (`2026-11-29-demo-example-design.md` included); verify they match the implemented behavior and update them only if the implementation drifted. Do not rewrite historical spec bodies.
 
 Do not change the `0.10.0` section or `library.json`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app.min.js src/prsl_assets.c src/prsl_assets.h CHANGELOG.md docs/superpowers/specs/2026-11-29-demo-example-design.md
+git add app.min.js src/prsl_assets.c src/prsl_assets.h CHANGELOG.md
 git commit -m "build: record the 0.11 preview message work"
 ```
 

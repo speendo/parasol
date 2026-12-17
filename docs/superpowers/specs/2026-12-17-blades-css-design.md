@@ -3,6 +3,15 @@
 Date: 2026-12-17
 Status: approved (2026-12-17)
 
+> **Addendum (2026-12-17):** the follow-up message work in
+> `2026-12-17-message-row-and-change-dialog-design.md` keeps the Blades fork,
+> the no-toast/no-framework decision, and configurable semantic tokens, but
+> changes two details here: `--prsl-info-color` joins the app tokens, and
+> `app.js` no longer passes inline `setStatus` colors. The status bar becomes
+> `#status-row`, with icon accent and left border selected by CSS
+> `data-level` from the semantic tokens. The old footer status bar, dismissal
+> behavior, and `setStatus` wording below are historical.
+
 ## Why
 
 Pico CSS v2.1.1 is archived and no longer maintained. Parasol ships a copy of

@@ -6,6 +6,12 @@ client echo-correlation gap" section of
 state machine in `2026-06-18-unified-settings-design.md` as the authoritative
 description of the browser's settings state machine.
 
+**Superseded UI (2026-12-17):** the Load/Keep bar and conflict prompt are
+replaced by the server-change dialog and footer status row in
+`2026-12-17-message-row-and-change-dialog-design.md`. The ack-correlation,
+silent-sync (`LS = AV`), per-key bookkeeping, and only-the-affected-fields rules
+remain authoritative; only the user-facing prompt is replaced.
+
 **Version:** 0.9.0. Wire change. `i` is **required on every apply**: a message
 without a numeric id is a protocol error, applies nothing, and gets an error
 reply. 0.9.0 firmware is not delivered over the air, so there is no cached-page

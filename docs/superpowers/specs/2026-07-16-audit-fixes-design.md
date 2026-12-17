@@ -1,5 +1,11 @@
 # Audit Fixes Design
 
+> **Superseded in 0.11 (2026-12-17):** the "Keep all local" notification
+> button is replaced by the server-change dialog's **Keep mine** action in
+> `2026-12-17-message-row-and-change-dialog-design.md`. Its rule — re-send only
+> the affected fields via WS `apply`, not the whole form — is preserved. The
+> old button/selectors below are kept for history.
+
 ## Overview
 
 Fixes for 8 confirmed issues found during a July 2026 codebase audit:

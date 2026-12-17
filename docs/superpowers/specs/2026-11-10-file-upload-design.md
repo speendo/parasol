@@ -4,6 +4,13 @@ Date: 2026-11-11
 Status: draft, pending approval
 Target release: 0.8.0 (the 0.7.0 tag lands first)
 
+> **Addendum (2026-12-17):** the delayed-prompt and Load/Keep UI referenced
+> below is superseded by the server-change dialog and same-tab upload
+> suppression in `2026-12-17-message-row-and-change-dialog-design.md`. File
+> fields still update their label silently, completed same-tab uploads apply
+> silently when the form is untouched, and other tabs get the dialog. The
+> upload wire protocol and HTTP contracts in this spec are unchanged.
+
 ## How to use this spec
 
 This document is the source of truth for the 0.8.0 file-upload feature. It is
