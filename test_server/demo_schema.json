@@ -24,7 +24,7 @@
     "owner": {
       "label": "Owner",
       "email": ["email", "Email", {"value": "", "help": "Optional; echoed by status"}],
-      "phone": ["tel", "Phone", {"value": "", "help": "Optional; echoed by status"}]
+      "phone": ["tel", "Phone", {"value": "", "help": "Optional; digits, spaces, +, -, ( )", "attrs": {"inputmode": "tel", "pattern": "[0-9+()\\-]{7,20}", "maxlength": 20, "placeholder": "+1 555 0100"}}]
     },
     "advanced": {
       "label": "Advanced",
@@ -37,7 +37,7 @@
       "label": "Device",
       "chip": ["text", "Chip", {"value": "ESP32-D0WDQ6 rev 1"}],
       "mac": ["text", "MAC", {"value": "AA:BB:CC:DD:EE:FF"}],
-      "uptime": ["text", "Uptime", {"value": "0s"}],
+      "uptime": ["text", "Uptime", {"value": "0s", "help": "Refreshed every 3 seconds"}],
       "heap": ["text", "Free heap", {"value": "180 KB"}],
       "ap_ip": ["text", "AP IP", {"value": "192.168.4.1"}],
       "home_ip": ["text", "Home IP", {"value": "192.168.1.42"}],

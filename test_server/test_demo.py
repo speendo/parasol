@@ -40,6 +40,14 @@ def test_contract_values():
     assert [o[0] for o in SETTINGS["led"]["output"][2]["options"]] == ["mono", "rgb"]
 
 
+def test_uptime_help_and_phone_pattern():
+    assert "3 seconds" in STATUS["device"]["uptime"][2]["help"]
+    phone = SETTINGS["owner"]["phone"][2]
+    assert phone["attrs"]["inputmode"] == "tel"
+    assert phone["attrs"]["pattern"] == "[0-9+()\\-]{7,20}"
+    assert phone["attrs"]["maxlength"] == 20
+
+
 def make_ctx():
     sent = []
 
