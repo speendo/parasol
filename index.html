@@ -10,18 +10,11 @@
     <link rel="stylesheet" href="pico.jade.min.css">
     <style>
       :root {
+        --prsl-info-color: light-dark(#0b6bcb, #79c0ff);
         --prsl-warning-color: light-dark(#9a5b00, #ffb74d);
         --prsl-danger-color: light-dark(#b3261e, #ff6b6b);
       }
       {{COLOR_CSS}}
-      footer {
-        display: flex;
-        gap: 0.5rem;
-        flex-wrap: wrap;
-      }
-      #status-bar {
-        margin: 0;
-      }
       #status-dismiss {
         display: inline-flex;
         align-items: center;
@@ -69,9 +62,26 @@
         border-top: 3px solid var(--prsl-warning-color);
       }
       #server-changed[hidden] { display: none; }
-      #status-bar:empty { display: none; }
-      footer .container { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; width: 100%; }
-      footer:not(:has(button:not([hidden]))):has(#status-bar:empty) {
+      .footer-stack { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; width: 100%; }
+      .footer-actions { display: flex; gap: .5rem; justify-content: flex-end; }
+      #status-row {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        align-items: start;
+        gap: .5rem;
+        width: 100%;
+        padding: .35rem .5rem;
+        border-left: 3px solid var(--status-color, var(--prsl-info-color));
+        background: var(--status-bg, transparent);
+      }
+      #status-row[hidden] { display: none; }
+      #status-row[data-level="info"] { --status-color: var(--prsl-info-color); }
+      #status-row[data-level="warning"] { --status-color: var(--prsl-warning-color); }
+      #status-row[data-level="error"] { --status-color: var(--prsl-danger-color); }
+      #status-icon { color: var(--status-color, var(--prsl-info-color)); font-size: 1.1em; line-height: 1.2; }
+      #status-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+      #status-dismiss { justify-self: end; }
+      footer:not(:has(.footer-actions button:not([hidden]))):has(#status-row[hidden]) {
         display: none;
       }
       details[open]:has([aria-invalid="true"]) summary {
@@ -148,10 +158,13 @@
     </main>
 
     <footer class="sticky-bar bottom">
-      <div class="container">
-        <mark id="status-bar"></mark>
-        <button id="status-dismiss" type="button" aria-label="Dismiss message" hidden>&times;</button>
-        <div role="group">
+      <div class="container footer-stack">
+        <div id="status-row" hidden>
+          <span id="status-icon" aria-hidden="true"></span>
+          <span id="status-text"></span>
+          <button id="status-dismiss" type="button" aria-label="Dismiss message">×</button>
+        </div>
+        <div class="footer-actions" role="group">
           <button id="btn-reset" class="secondary" hidden>Reset</button>
           <button id="btn-save-apply" disabled hidden>Save</button>
         </div>

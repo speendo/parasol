@@ -22,12 +22,18 @@ document.body.innerHTML = `
     </nav>
   </header>
   <form id="config-form"></form>
-  <div id="status-bar"></div>
   <span id="status-live" role="status"></span>
-  <button id="status-dismiss" type="button" aria-label="Dismiss message" hidden>&times;</button>
-  <footer></footer>
-  <button id="btn-save-apply"></button>
-  <button id="btn-reset" hidden></button>
+  <footer>
+    <div id="status-row" hidden>
+      <span id="status-icon" aria-hidden="true"></span>
+      <span id="status-text"></span>
+      <button id="status-dismiss" type="button" aria-label="Dismiss message">×</button>
+    </div>
+    <div class="footer-actions" role="group">
+      <button id="btn-reset" class="secondary" hidden></button>
+      <button id="btn-save-apply" disabled hidden></button>
+    </div>
+  </footer>
   <dialog id="reboot-dialog">
     <article>
       <header>
@@ -68,6 +74,11 @@ window.WebSocket.prototype.close = function () {
   this.readyState = 3;
   if (this.onclose) this.onclose();
 };
+
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+}
 
 const code = readFileSync(resolve(__dirname, '../app.js'), 'utf-8')
 ;(0, eval)(code)

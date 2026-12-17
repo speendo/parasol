@@ -3,7 +3,9 @@ var parasol = (function () {
 
   var navList = document.getElementById('nav-list');
   var configForm = document.getElementById('config-form');
-  var statusBar = document.getElementById('status-bar');
+  var statusRow = document.getElementById('status-row');
+  var statusIcon = document.getElementById('status-icon');
+  var statusText = document.getElementById('status-text');
   var statusLive = document.getElementById('status-live');
   var statusDismiss = document.getElementById('status-dismiss');
   var footer = document.querySelector('footer');
@@ -42,31 +44,33 @@ var parasol = (function () {
   var serverUploading = false;
   var activeUpload = null;
 
-  /** Write a status line to the visible bar and the live region. */
-  function setStatus(text, color) {
-    statusBar.textContent = text;
-    statusLive.textContent = text;
-    statusBar.style.color = color;
+  /** Write a status row and the plain-word live region. */
+  function setStatus(level, msg) {
+    var icons = { info: '\u2139\uFE0F', warning: '\u26a0\uFE0F', error: '\u2716\uFE0F' };
+    var labels = { info: 'Info', warning: 'Warning', error: 'Error' };
+    if (!icons[level]) level = 'info';
+    var text = msg || '';
+    statusRow.hidden = !text;
+    statusRow.setAttribute('data-level', text ? level : '');
+    statusIcon.textContent = text ? (icons[level] || icons.info) : '';
+    statusText.textContent = text;
+    statusLive.textContent = text ? (labels[level] || labels.info) + ': ' + text : '';
     statusDismiss.hidden = !text;
   }
 
-  /** Show an error message in the status bar. @param {string} msg */
+  /** Show an error message in the status row. @param {string} msg */
   function showError(msg) {
-    setStatus(msg, 'var(--prsl-danger-color)');
+    setStatus('error', msg);
   }
 
-  /** Clear the status bar and its live region. */
+  /** Clear the status row and its live region. */
   function clearStatus() {
     setStatus('', '');
   }
 
-  /** Show a transient INFO/WARNING/ERROR message in the status bar. */
+  /** Show a transient INFO/WARNING/ERROR message in the status row. */
   function showMessage(level, msg) {
-    var icon = '\u2139\uFE0F';
-    var color = '';
-    if (level === 'warning') { icon = '\u26a0\uFE0F'; color = 'var(--prsl-warning-color)'; }
-    else if (level === 'error') { icon = '\u2716\uFE0F'; color = 'var(--prsl-danger-color)'; }
-    setStatus(icon + ' ' + (msg || ''), color);
+    setStatus(level, msg);
   }
 
   /**
@@ -314,7 +318,7 @@ var parasol = (function () {
       wsRetries = 0;
       connectWS();
     });
-    document.getElementById('status-bar').after(btn);
+    statusRow.after(btn);
     return btn;
   }
 
@@ -1220,7 +1224,7 @@ var parasol = (function () {
         rebooting = true;
         postJSON('/api/system/reboot', {}).then(function (ok) {
           if (!ok) { rebooting = false; return; }
-          statusBar.textContent = 'Rebooting...';
+          setStatus('info', 'Rebooting...');
           scheduleRebootReconnect();
         });
       });
@@ -1270,7 +1274,7 @@ var parasol = (function () {
    * Bound to DOMContentLoaded.
    */
   async function init() {
-    if (!configForm || !navList || !statusBar || !footer || !btnSaveApply || !btnReset) return;
+    if (!configForm || !navList || !statusRow || !footer || !btnSaveApply || !btnReset) return;
     readAckTimeout();
     wireButtons();
     connectWS();

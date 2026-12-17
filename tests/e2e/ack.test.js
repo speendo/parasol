@@ -27,11 +27,13 @@ test.describe('ack correlation', () => {
     await page.fill('[name="gpio.reject"]', 'nope')
     await page.locator('[name="gpio.reject"]').blur()
     await expect(page.locator('[name="gpio.reject"]')).toHaveValue('none')
-    await expect(page.locator('#status-bar')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-text')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
     await page.fill('[name="gpio.reject"]', 'again')
     await page.locator('[name="gpio.reject"]').blur()
     await expect(page.locator('[name="gpio.reject"]')).toHaveValue('none')
-    await expect(page.locator('#status-bar')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-text')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
   })
 
   test('the page stays responsive after a transform', async ({ page }) => {

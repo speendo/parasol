@@ -234,7 +234,8 @@ test.describe('Reset button', () => {
     // Values unchanged, no errors
     await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('MyNetwork')
     await expect(page.locator('#btn-save-apply')).toBeHidden()
-    await expect(page.locator('#status-bar')).toBeEmpty()
+    await expect(page.locator('#status-text')).toBeEmpty()
+    await expect(page.locator('#status-row')).toBeHidden()
   })
 })
 
@@ -273,7 +274,8 @@ test.describe('Reboot button', () => {
     await page.locator('#nav-reboot').click()
     await page.locator('#reboot-confirm').click()
     await expect(page.locator('#reboot-dialog')).not.toBeVisible()
-    await expect(page.locator('#status-bar')).toHaveText('Rebooting...')
+    await expect(page.locator('#status-text')).toHaveText('Rebooting...')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'info')
   })
 
   test('WebSocket disconnects after reboot', async ({ page }) => {

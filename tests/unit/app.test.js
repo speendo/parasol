@@ -922,12 +922,12 @@ describe('reconnect status', function () {
   it('clears the connection error when the socket opens again', function () {
     sock.onclose()
     expect(window.__test.wsRetries).toBe(1)
-    expect(document.getElementById('status-bar').textContent).toContain('Connection lost')
+    expect(document.getElementById('status-text').textContent).toContain('Connection lost')
     sock.onopen()
     expect(window.__test.wsRetries).toBe(0)
-    expect(document.getElementById('status-bar').textContent).toBe('')
+    expect(document.getElementById('status-text').textContent).toBe('')
     window.__test.receiveWSMessage({ data: JSON.stringify({ type: 'message', level: 'info', message: 'Saved' }) })
-    expect(document.getElementById('status-bar').textContent).toContain('Saved')
+    expect(document.getElementById('status-text').textContent).toContain('Saved')
   })
 })
 
@@ -1111,22 +1111,23 @@ describe('populateFromGroups', () => {
 
 describe('showError / clearStatus', () => {
   beforeEach(() => {
-    var sb = document.getElementById('status-bar')
-    sb.textContent = ''
-    sb.style.color = ''
+    window.clearStatus()
   })
 
-  it('showError sets status bar text and danger color', () => {
+  it('showError sets the status row text and error level', () => {
     window.showError('Something failed')
-    expect(document.getElementById('status-bar').textContent).toBe('Something failed')
-    expect(document.getElementById('status-bar').style.color).toBe('var(--prsl-danger-color)')
+    expect(document.getElementById('status-text').textContent).toBe('Something failed')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('error')
+    expect(document.getElementById('status-icon').textContent).toBe('\u2716\uFE0F')
+    expect(document.getElementById('status-live').textContent).toBe('Error: Something failed')
   })
 
-  it('clearStatus resets status bar', () => {
+  it('clearStatus resets the status row', () => {
     window.showError('Error')
     window.clearStatus()
-    expect(document.getElementById('status-bar').textContent).toBe('')
-    expect(document.getElementById('status-bar').style.color).toBe('')
+    expect(document.getElementById('status-text').textContent).toBe('')
+    expect(document.getElementById('status-row').hidden).toBe(true)
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('')
     expect(document.getElementById('status-live').textContent).toBe('')
   })
 })
@@ -1139,9 +1140,7 @@ describe('showMessage', function () {
   }
 
   beforeEach(function () {
-    var sb = document.getElementById('status-bar')
-    sb.textContent = ''
-    sb.style.color = ''
+    window.clearStatus()
     document.getElementById('config-form').removeAttribute('aria-busy')
     window.__test.inFlight = {}
     window.__test.lastSent = {}
@@ -1151,71 +1150,65 @@ describe('showMessage', function () {
     window.__test.dirty = false
   })
 
-  it('shows INFO with the info glyph and no color', function () {
+  it('renders INFO in the status row', function () {
     recv('info', 'Settings saved')
-    var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2139\uFE0F Settings saved')
-    expect(sb.style.color).toBe('')
-    expect(document.getElementById('status-live').textContent).toBe('\u2139\uFE0F Settings saved')
+    expect(document.getElementById('status-text').textContent).toBe('Settings saved')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('info')
+    expect(document.getElementById('status-icon').textContent).toBe('\u2139\uFE0F')
+    expect(document.getElementById('status-live').textContent).toBe('Info: Settings saved')
+    expect(document.getElementById('status-row').hidden).toBe(false)
   })
 
-  it('shows WARNING with the warning glyph in warning color', function () {
-    recv('warning', 'Wi-Fi changed; reconnect')
-    var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u26a0\uFE0F Wi-Fi changed; reconnect')
-    expect(sb.style.color).toBe('var(--prsl-warning-color)')
-  })
-
-  it('shows ERROR with the error glyph in danger color', function () {
-    recv('error', 'Could not write config')
-    var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2716\uFE0F Could not write config')
-    expect(sb.style.color).toBe('var(--prsl-danger-color)')
+  it('renders WARNING and ERROR with their own icons and levels', function () {
+    recv('warning', 'Wi-Fi changed')
+    expect(document.getElementById('status-icon').textContent).toBe('\u26a0\uFE0F')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('warning')
+    expect(document.getElementById('status-live').textContent).toBe('Warning: Wi-Fi changed')
+    recv('error', 'Could not write')
+    expect(document.getElementById('status-icon').textContent).toBe('\u2716\uFE0F')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('error')
+    expect(document.getElementById('status-live').textContent).toBe('Error: Could not write')
   })
 
   it('treats an unknown or missing level as INFO', function () {
-    var sb = document.getElementById('status-bar')
     recv('bogus', 'hello')
-    expect(sb.textContent).toBe('\u2139\uFE0F hello')
-    expect(sb.style.color).toBe('')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('info')
+    expect(document.getElementById('status-text').textContent).toBe('hello')
     recv(undefined, 'again')
-    expect(sb.textContent).toBe('\u2139\uFE0F again')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('info')
+    expect(document.getElementById('status-text').textContent).toBe('again')
   })
 
-  it('renders a missing message key as an empty status line', function () {
-    window.__test.receiveWSMessage({ data: JSON.stringify({
-      type: 'message', level: 'info',
-    }) })
-    expect(document.getElementById('status-bar').textContent).toBe('\u2139\uFE0F ')
+  it('hides an empty status row', function () {
+    window.__test.receiveWSMessage({ data: JSON.stringify({ type: 'message', level: 'info' }) })
+    expect(document.getElementById('status-row').hidden).toBe(true)
+    expect(document.getElementById('status-live').textContent).toBe('')
   })
 
   it('renders message text literally, not as markup', function () {
     recv('info', '<img src=x onerror="window.__pwned=1">')
-    var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2139\uFE0F <img src=x onerror="window.__pwned=1">')
-    expect(sb.querySelector('img')).toBe(null)
+    expect(document.getElementById('status-text').textContent).toBe('<img src=x onerror="window.__pwned=1">')
+    expect(document.querySelector('#status-row img')).toBe(null)
   })
 
-  it('replaces an earlier message and clears its color', function () {
-    var sb = document.getElementById('status-bar')
+  it('replaces an earlier message and updates its level', function () {
     recv('error', 'bad')
     recv('info', 'ok')
-    expect(sb.textContent).toBe('\u2139\uFE0F ok')
-    expect(sb.style.color).toBe('')
+    expect(document.getElementById('status-text').textContent).toBe('ok')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('info')
   })
 
   it('renders a protocol error frame as an ERROR message', function () {
     recv('error', 'Missing apply id')
-    var sb = document.getElementById('status-bar')
-    expect(sb.textContent).toBe('\u2716\uFE0F Missing apply id')
-    expect(sb.style.color).toBe('var(--prsl-danger-color)')
+    expect(document.getElementById('status-text').textContent).toBe('Missing apply id')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('error')
   })
 
   it('ignores the removed type:"error" frame', function () {
     window.__test.receiveWSMessage({ data: JSON.stringify({
       type: 'error', message: 'legacy',
     }) })
-    expect(document.getElementById('status-bar').textContent).toBe('')
+    expect(document.getElementById('status-row').hidden).toBe(true)
   })
 
   it('is not exported on the public object', function () {
@@ -1237,7 +1230,8 @@ describe('showMessage', function () {
 
     recv('warning', 'x')
 
-    expect(document.getElementById('status-bar').textContent).toBe('\u26a0\uFE0F x')
+    expect(document.getElementById('status-text').textContent).toBe('x')
+    expect(document.getElementById('status-row').getAttribute('data-level')).toBe('warning')
     expect(window.__test.inFlight['wifi.ssid']).toBe(true)
     expect(window.__test.lastSent['wifi.ssid']).toBe('mine')
     expect(window.__test.pending[7]).toBeDefined()
@@ -1249,10 +1243,7 @@ describe('showMessage', function () {
 
 describe('status dismiss', function () {
   beforeEach(function () {
-    var sb = document.getElementById('status-bar')
-    sb.textContent = ''
-    sb.style.color = ''
-    document.getElementById('status-dismiss').hidden = true
+    window.clearStatus()
     window.wireButtons()
   })
 
@@ -1265,8 +1256,8 @@ describe('status dismiss', function () {
 
     btn.click()
 
-    expect(document.getElementById('status-bar').textContent).toBe('')
-    expect(document.getElementById('status-bar').style.color).toBe('')
+    expect(document.getElementById('status-text').textContent).toBe('')
+    expect(document.getElementById('status-row').hidden).toBe(true)
     expect(document.getElementById('status-live').textContent).toBe('')
     expect(btn.hidden).toBe(true)
   })
@@ -1282,7 +1273,7 @@ describe('status dismiss', function () {
 
 describe('postJSON', () => {
   beforeEach(() => {
-    document.getElementById('status-bar').textContent = ''
+    window.clearStatus()
   })
 
   it('sends POST with JSON body and returns true on success', async () => {
@@ -1303,14 +1294,14 @@ describe('postJSON', () => {
     window.fetch = function () { return Promise.resolve({ ok: false, status: 400, text: function () { return Promise.resolve('Bad request') } }) }
     var result = await window.postJSON('/api/settings/apply', {})
     expect(result).toBe(false)
-    expect(document.getElementById('status-bar').textContent).toContain('Request failed')
+    expect(document.getElementById('status-text').textContent).toContain('Request failed')
   })
 
   it('returns false and shows error on network failure', async () => {
     window.fetch = function () { return Promise.reject(new Error('Network error')) }
     var result = await window.postJSON('/api/settings/apply', {})
     expect(result).toBe(false)
-    expect(document.getElementById('status-bar').textContent).toContain('Request failed')
+    expect(document.getElementById('status-text').textContent).toContain('Request failed')
   })
 })
 
@@ -1470,7 +1461,7 @@ describe('syncThen', () => {
     document.querySelector('#config-form').innerHTML = '<input name="wifi.ssid" value="old" />'
     window.__test.groups = [{ id: 'wifi', fields: [{ key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'new' } }] }]
     window.setBaseline()
-    document.getElementById('status-bar').textContent = 'old error'
+    window.showError('old error')
     window.fetch = function () {
       return Promise.resolve({ ok: true, json: function () { return Promise.resolve({ _dirty: false, wifi: { ssid: ['text', 'SSID', { value: 'new' }] } }) } })
     }
@@ -1479,7 +1470,7 @@ describe('syncThen', () => {
   it('resets baseline and updates UI without touching the status bar', () => {
     window.syncThen()
     expect(window.getPending()).toEqual({})
-    expect(document.getElementById('status-bar').textContent).toBe('old error')
+    expect(document.getElementById('status-text').textContent).toBe('old error')
   })
 })
 
@@ -1528,9 +1519,9 @@ describe('processSettings', () => {
   })
 
   it('clears error on successful load', () => {
-    document.getElementById('status-bar').textContent = 'Previous error'
+    window.showError('Previous error')
     window.processSettings({ wifi: { ssid: ['text', 'SSID', { value: '' }] } }, false)
-    expect(document.getElementById('status-bar').textContent).toBe('')
+    expect(document.getElementById('status-text').textContent).toBe('')
   })
 
   it('uses group.label when present instead of labelFromKey', function () {
@@ -1906,7 +1897,7 @@ describe('handleSaveApply', () => {
 
     resolveFetch({ ok: true })
     await new Promise(function (r) { return setTimeout(r, 0) })
-    expect(document.getElementById('status-bar').textContent).toBe('\u2139\uFE0F Settings saved')
+    expect(document.getElementById('status-text').textContent).toBe('Settings saved')
   })
 
   it('sends pending patch to /api/settings/save', async () => {
@@ -1962,7 +1953,7 @@ describe('handleSaveApply', () => {
     expect(document.getElementById('btn-save-apply').getAttribute('aria-busy')).toBe('true')
     await new Promise(function (r) { return setTimeout(r, 0) })
     expect(document.getElementById('btn-save-apply').getAttribute('aria-busy')).toBe(null)
-    expect(document.getElementById('status-bar').textContent).toContain('Request failed')
+    expect(document.getElementById('status-text').textContent).toContain('Request failed')
   })
 
   it('clears aria-busy and shows the error on a non-OK POST', async () => {
@@ -1974,7 +1965,7 @@ describe('handleSaveApply', () => {
     expect(document.getElementById('btn-save-apply').getAttribute('aria-busy')).toBe('true')
     await new Promise(function (r) { return setTimeout(r, 0) })
     expect(document.getElementById('btn-save-apply').getAttribute('aria-busy')).toBe(null)
-    expect(document.getElementById('status-bar').textContent).toContain('Save failed')
+    expect(document.getElementById('status-text').textContent).toContain('Save failed')
   })
 })
 
@@ -2018,7 +2009,7 @@ describe('init', () => {
   beforeEach(() => {
     document.getElementById('nav-list').innerHTML = ''
     document.getElementById('config-form').innerHTML = ''
-    document.getElementById('status-bar').textContent = ''
+    window.clearStatus()
   })
 
   it('sets aria-busy and connects WS on init', async () => {
@@ -2125,7 +2116,7 @@ describe('onWSMessage — all 10 state machine cases', () => {
 
 describe('WS reconnect', () => {
   beforeEach(() => {
-    document.getElementById('status-bar').textContent = ''
+    window.clearStatus()
     var existing = document.getElementById('btn-ws-retry')
     if (existing) existing.remove()
   })
@@ -2137,7 +2128,7 @@ describe('WS reconnect', () => {
       // after this test (real timers are in use here).
       window.disconnectWS()
     }
-    expect(document.getElementById('status-bar').textContent).toContain('Cannot connect')
+    expect(document.getElementById('status-text').textContent).toContain('Cannot connect')
     expect(document.getElementById('btn-ws-retry').hidden).toBe(false)
   })
 
@@ -2425,7 +2416,7 @@ describe('init does not call bindChangeListeners', () => {
   beforeEach(() => {
     document.getElementById('nav-list').innerHTML = ''
     document.getElementById('config-form').innerHTML = ''
-    document.getElementById('status-bar').textContent = ''
+    window.clearStatus()
   })
 
   it('init connects WS without calling bindChangeListeners', async () => {
@@ -2606,14 +2597,13 @@ describe('status rendering', () => {
 
 describe('footer visibility (CSS-only)', () => {
   beforeEach(() => {
-    document.getElementById('status-bar').textContent = ''
+    window.clearStatus()
   })
 
-  it('footer visible when status bar has content even without button', () => {
+  it('footer visible when the status row has content even without button', () => {
     window.showError('Test error')
-    var footer = document.querySelector('footer')
     var btnHidden = document.getElementById('btn-save-apply').hidden
-    var cssHides = btnHidden && !document.getElementById('status-bar').textContent
+    var cssHides = btnHidden && document.getElementById('status-row').hidden
     expect(cssHides).toBe(false)
   })
 })
@@ -2622,7 +2612,7 @@ describe('status message routing', () => {
   beforeEach(() => {
     document.querySelector('#config-form').innerHTML = ''
     document.getElementById('nav-list').innerHTML = ''
-    document.getElementById('status-bar').textContent = ''
+    window.clearStatus()
     window.__test.groups = []
     window.__test.statusGroups = []
     window.__test.dirty = false
@@ -3443,7 +3433,7 @@ describe('ack correlation', () => {
     type('wifi.ssid', 'bad')
     recv({ type: 'ack', i: 1, e: { 'wifi.ssid': 'rejected' } })
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('old')
-    expect(document.getElementById('status-bar').textContent).toBe('Rejected: SSID')
+    expect(document.getElementById('status-text').textContent).toBe('Rejected: SSID')
     expect(window.__test.inFlight['wifi.ssid']).toBe(false)
     window.__test.sent = []
     type('wifi.ssid', 'bad')

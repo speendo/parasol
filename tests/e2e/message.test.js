@@ -5,7 +5,7 @@ test.beforeEach(async ({ request }) => {
 })
 
 test.describe('status bar messages', () => {
-  test('a warning message shows the warning glyph in warning color', async ({ page, request }) => {
+  test('a warning message shows the warning icon and level', async ({ page, request }) => {
     await page.goto('/')
     await page.waitForSelector('#config-form:not([aria-busy])')
     await expect(page.locator('details#wifi')).toBeVisible()
@@ -19,22 +19,25 @@ test.describe('status bar messages', () => {
     })
     expect(res.ok()).toBeTruthy()
 
-    await expect(page.locator('#status-bar')).toHaveText('\u26a0\uFE0F Wi-Fi changed; reconnect')
-    expect(await page.locator('#status-bar').evaluate(function (el) {
-      return el.style.color
-    })).toBe('var(--prsl-warning-color)')
-    expect(await page.locator('#status-bar').evaluate(function (el) {
+    await expect(page.locator('#status-text')).toHaveText('Wi-Fi changed; reconnect')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'warning')
+    await expect(page.locator('#status-icon')).toHaveText('\u26a0\uFE0F')
+    await expect(page.locator('#status-live')).toHaveText('Warning: Wi-Fi changed; reconnect')
+    expect(await page.locator('#status-row').evaluate(function (el) {
+      return getComputedStyle(el).borderLeftColor
+    })).not.toBe('')
+    expect(await page.locator('#status-icon').evaluate(function (el) {
       return getComputedStyle(el).color !== getComputedStyle(document.body).color
     })).toBe(true)
-    await expect(page.locator('#status-live')).toHaveText('\u26a0\uFE0F Wi-Fi changed; reconnect')
     await expect(page.locator('#status-dismiss')).toBeVisible()
     await page.locator('#status-dismiss').click()
-    await expect(page.locator('#status-bar')).toBeEmpty()
+    await expect(page.locator('#status-text')).toBeEmpty()
+    await expect(page.locator('#status-row')).toBeHidden()
     await expect(page.locator('#status-live')).toBeEmpty()
     await expect(page.locator('#status-dismiss')).toBeHidden()
   })
 
-  test('an error message shows the error glyph in danger color', async ({ page, request }) => {
+  test('an error message shows the error icon and level', async ({ page, request }) => {
     await page.goto('/')
     await page.waitForSelector('#config-form:not([aria-busy])')
     await expect(page.locator('details#wifi')).toBeVisible()
@@ -43,13 +46,26 @@ test.describe('status bar messages', () => {
       data: { level: 'error', message: 'Could not write config' },
     })
 
-    await expect(page.locator('#status-bar')).toHaveText('\u2716\uFE0F Could not write config')
-    expect(await page.locator('#status-bar').evaluate(function (el) {
-      return el.style.color
-    })).toBe('var(--prsl-danger-color)')
-    expect(await page.locator('#status-bar').evaluate(function (el) {
-      return getComputedStyle(el).color !== getComputedStyle(document.body).color
-    })).toBe(true)
+    await expect(page.locator('#status-text')).toHaveText('Could not write config')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
+    await expect(page.locator('#status-icon')).toHaveText('\u2716\uFE0F')
+    await expect(page.locator('#status-live')).toHaveText('Error: Could not write config')
+  })
+
+  test('dismiss stays in the right column for short and long messages', async ({ page, request }) => {
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+
+    for (const message of ['short', 'a much longer status message that must wrap across several lines in the footer without moving the close button']) {
+      await request.post('/api/test/message', {
+        data: { level: 'info', message },
+      })
+      await expect(page.locator('#status-text')).toHaveText(message)
+      const textBox = await page.locator('#status-text').boundingBox()
+      const closeBox = await page.locator('#status-dismiss').boundingBox()
+      expect(closeBox.x).toBeGreaterThan(textBox.x)
+      expect(closeBox.y).toBeLessThanOrEqual(textBox.y + 2)
+    }
   })
 
   test('a message adds no group and leaves the form usable', async ({ page, request }) => {
@@ -65,7 +81,9 @@ test.describe('status bar messages', () => {
     await request.post('/api/test/message', {
       data: { level: 'info', message: 'Settings restored' },
     })
-    await expect(page.locator('#status-bar')).toHaveText('\u2139\uFE0F Settings restored')
+    await expect(page.locator('#status-text')).toHaveText('Settings restored')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'info')
+    await expect(page.locator('#status-live')).toHaveText('Info: Settings restored')
 
     await expect(page.locator('details#message')).toHaveCount(0)
     await expect(page.locator('#nav-list a[href="#message"]')).toHaveCount(0)
