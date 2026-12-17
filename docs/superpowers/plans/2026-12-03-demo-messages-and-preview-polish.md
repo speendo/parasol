@@ -307,6 +307,7 @@ Branch: `feature/0.11-preview`. Do not start until Phase A is committed. After t
 - Modify: `tests/setup.js` (body markup)
 - Modify: `tests/unit/app.test.js`
 - Modify: `tests/e2e/message.test.js`
+- Modify: `tests/e2e/app.test.js`, `tests/e2e/ack.test.js` (status selectors)
 
 **Interfaces:**
 - Produces: `#status-row` (`data-level="info|warning|error"`, hidden when empty), `#status-icon` (aria-hidden), `#status-text`, `#status-dismiss` (inside the row, top-right), `#status-live` (plain words).
@@ -446,6 +447,8 @@ If `HTMLDialogElement.showModal` is missing in jsdom, add the polyfill from Task
 
 `tests/e2e/message.test.js`: replace `#status-bar` with `#status-text`; assert `#status-row[data-level]`, the icon text, `#status-live` plain words, the dismiss visibility/click, and the dismiss stays in the right column (e.g. `boundingBox().x` greater than the text's `x` for both short and long messages). Assert the computed `border-left-color` is not empty.
 
+Also migrate the existing `#status-bar` assertions in `tests/e2e/app.test.js` (empty status after save, `Rebooting...`) and `tests/e2e/ack.test.js` (`Rejected: Reject`) to `#status-text` / `#status-row`.
+
 - [ ] **Step 8: Build and run**
 
 Run: `npm run build`
@@ -454,7 +457,7 @@ Run: `npm test` → all green (stop any manual demo server first)
 - [ ] **Step 9: Commit**
 
 ```bash
-git add index.html app.js app.min.js src/prsl_assets.c src/prsl_assets.h tests/setup.js tests/unit/app.test.js tests/e2e/message.test.js
+git add index.html app.js app.min.js src/prsl_assets.c src/prsl_assets.h tests/setup.js tests/unit/app.test.js tests/e2e/message.test.js tests/e2e/app.test.js tests/e2e/ack.test.js
 git commit -m "feat: give transient messages a fixed status row"
 ```
 
@@ -511,7 +514,11 @@ it('disables Save while the dialog is open and re-enables after', function () {
 })
 ```
 
-Also add a live-update test: open with one row, push a second changed field, assert two rows; push the server value equal to the local value, assert the row disappears and the dialog closes when empty. Add an XSS test: server value `<img src=x onerror=...>` appears as text and `querySelector('img')` is null.
+Also add:
+- a live-update test: open with one row, push a second changed field, assert two rows; push the server value equal to the local value, assert the row disappears and the dialog closes when empty;
+- a password-masking test for a non-`wifi.password` password field: both columns show `********`;
+- edge tests: Escape (`cancel` event) and backdrop clicks do not close the dialog; Save stays disabled while open and re-enables after Apply/Keep; Apply server preserves a lower local edit; Keep mine sends only the rows;
+- an XSS test: server value `<img src=x onerror=...>` appears as text and `querySelector('img')` is null.
 
 - [ ] **Step 2: Run and verify failure**
 
@@ -552,25 +559,12 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
 
 `updateUI`: replace `var pendingChoice = bar && !bar.hidden` with `var pendingChoice = serverDialog && serverDialog.open;` (keep `btnSaveApply.disabled = !showBtn || pendingChoice`).
 
-`onWSMessage`: after `updateAV(data)` and `syncFileLabels`, build `rows` from `changedFields`:
+`onWSMessage`: maintain `pendingServer = []`. After `updateAV(data)` and `syncFileLabels`, recompute rows for the union of `pendingServer` keys and `changedFields` keys against the latest `data` payload. For each key, resolve the field and latest server value from `data` (if the key is absent from a partial push, keep the existing row's server value); read local with `readFormValue`; drop the row when `String(local) === String(server)`. If rows remain, call `showServerChanges(rows)` to update the open dialog; if none remain and the dialog is open, call `finishServerDialog()` to close it. This keeps already-shown rows live when a later push resolves or changes them.
 
-```js
-var rows = [];
-for (var key in changedFields) {
-  var cf = changedFields[key];
-  if (String(cf.fv) === String(cf.newAV)) continue;   // no difference
-  var parts = key.split('.');
-  rows.push({ key: key, group: parts[0], label: cf.label,
-              local: cf.fv === undefined ? '' : cf.fv, server: cf.newAV });
-}
-if (rows.length) showServerChanges(rows);
-```
-
-Remove `externalFields`/`conflicts`, `showExternalNotification`, `showConflictPrompt`, and the old `hideNotification`/bar handlers.
+Remove `externalFields`/`conflicts`, `showExternalNotification`, `showConflictPrompt`, `hideNotification`, and `pendingConflicts`. Also remove the old `<mark id="server-changed">` markup, its four `notif-*` buttons/handlers, `.sticky-bar.pending` and `#server-changed[hidden]` CSS, `footer.classList` pending toggles, and the old test exports (`showExternalNotification`, `showConflictPrompt`, `hideNotification`). Remove the old markup from `tests/setup.js` once tests are migrated.
 
 `showServerChanges(rows)`:
-- merge with `pendingServer` by key (latest server value; keep the local value captured at prompt time? The modal blocks editing, so reread the form is equivalent; use `readFormValue` for the local column);
-- rebuild the tbody with `document.createElement` and `textContent` (`label`, `local`, `server`; mask `wifi.password` as `********` for both columns);
+- set `pendingServer = rows` and rebuild the tbody with `document.createElement` and `textContent` (`label`, `local`, `server`); look up the field with `findField(group, key)` and if `field.type === 'password'`, render `********` in both value columns;
 - `if (!serverDialog.open) serverDialog.showModal()`;
 - `serverDialog.addEventListener('cancel', function (e) { e.preventDefault(); })` once.
 
@@ -597,15 +591,16 @@ function applyServerChanges() {
 `keepMine()`:
 - for each pending row, `sendToServer(key, readFormValue(parts))` (file fields excluded); close; clear; `updateUI()`.
 
-Remove the old four notif buttons/handlers; wire `#server-apply`/`#server-keep`.
+Wire `#server-apply`/`#server-keep`.
 
-- [ ] **Step 5: Update the e2e suite**
+- [ ] **Step 5: Update the test suites**
 
-Replace selectors in:
-- `tests/e2e/app.test.js` “shows notification on external change” and “Load button accepts server change” → `#server-dialog`, `#server-apply`; assert the table row contents.
-- `tests/e2e/ack.test.js` (3 references to `#server-changed`) → dialog/table.
+Migrate or delete the old prompt/bar tests:
+- `tests/unit/app.test.js`: `server-change prompt gates Save`, `notif-keep sends each field via WS instead of direct AV mutation`, `notif-keep-local sends only conflicting fields`, `settings push during visible prompt`, and the `onWSMessage` cases/assertions that reference `#server-changed`/`#notif-*`/`pendingConflicts` → dialog/table assertions.
+- `tests/e2e/app.test.js` “shows notification on external change” and “Load button accepts server change” → `#server-dialog`, `#server-apply`; assert the table row contents. Remove `#notif-*` selectors.
+- `tests/e2e/ack.test.js` `#server-changed` hidden checks → `#server-dialog` hidden checks.
 - `tests/e2e/message.test.js` external-change test → dialog; the info message test no longer touches the prompt.
-- Add: Apply server preserves a lower local edit; Keep mine sends only the row; Save disabled while open; Esc does not close.
+- Add e2e coverage: Apply server preserves a lower local edit; Keep mine sends only the row; Save disabled while open; Escape/backdrop do not close.
 
 - [ ] **Step 6: Run and verify**
 
@@ -625,6 +620,8 @@ git commit -m "feat: confirm server changes in a live dialog"
 **Files:**
 - Modify: `app.js` (`startUpload`, `finishUpload`, `onWSMessage` suppression)
 - Modify: `test_server/demo_profile.py` (message copy)
+- Modify: `test_server/main.py` (test-only `/api/test/reset-demo`)
+- Modify: `test_server/test_demo.py` (reset-demo endpoint test)
 - Modify: `tests/unit/app.test.js`
 - Create: `tests/e2e-demo/upload.test.js`
 - Create: `playwright.demo.config.js`
@@ -655,7 +652,9 @@ export default defineConfig({
 })
 ```
 
-Add to `package.json`: `"test:e2e:demo": "playwright test -c playwright.demo.config.js"`, and append `&& npm run test:e2e:demo` to `test`. Put these tests in `tests/e2e-demo/upload.test.js`; do not add them to `tests/e2e/`, which runs the default schema. Both demo test files need `test.beforeEach(async ({ request }) => { await request.get('/api/settings/reset') })`; the demo server is shared across tests and the Demo controls persist otherwise.
+Add to `package.json`: `"test:e2e:demo": "playwright test -c playwright.demo.config.js"`, and append `&& npm run test:e2e:demo` to `test`. Put these tests in `tests/e2e-demo/upload.test.js`; do not add them to `tests/e2e/`, which runs the default schema.
+
+Add a test-only `POST /api/test/reset-demo` endpoint in `test_server/main.py` (404 when not in demo mode): clear `nvs_store`/`applied_store`/`status_store`, create a fresh `DemoRuntime`, call `seed(...)`, set `_dirty = False`, cancel any pending join via the fresh runtime, and broadcast settings. Both demo test files' `beforeEach` should call `/api/test/reset-uploads` and `/api/test/reset-demo` (not only `/api/settings/reset`, which restores the last saved snapshot and would retain demo controls saved by an earlier test).
 
 ```js
 test('own upload applies silently and keeps Save', async ({ page }) => {
@@ -788,6 +787,7 @@ git commit -m "test: cover the demo warning and server-change paths"
 **Files:**
 - Modify: `app.min.js`, `src/prsl_assets.c/h`
 - Modify: `CHANGELOG.md` (existing `## Unreleased` section only; leave `0.10.0` untouched)
+- Modify: `docs/superpowers/specs/2026-11-29-demo-example-design.md` (dated client addendum)
 
 - [ ] **Step 1: Measure**
 
@@ -823,12 +823,14 @@ Add bullets to the existing `## Unreleased` section (below the CSS/colors bullet
 - the preview schema fixes,
 - the measured JS size and the gzip delta from 8,092.
 
+Also add a dated addendum to `docs/superpowers/specs/2026-11-29-demo-example-design.md` describing the footer status row, the server-change `<dialog>` with live comparison table and all-or-nothing actions, same-tab upload suppression, and the removal of the old top banner/Load/Keep prompt. Do not rewrite the historical body.
+
 Do not change the `0.10.0` section or `library.json`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add app.min.js src/prsl_assets.c src/prsl_assets.h CHANGELOG.md
+git add app.min.js src/prsl_assets.c src/prsl_assets.h CHANGELOG.md docs/superpowers/specs/2026-11-29-demo-example-design.md
 git commit -m "build: record the 0.11 preview message work"
 ```
 
