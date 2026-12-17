@@ -86,6 +86,26 @@ def test_apply_masks_password():
     assert "8" in msg
 
 
+def test_status_rssi_drifts():
+    demo, ctx, _ = seeded()
+    values = {demo.status()["rssi"] for _ in range(4)}
+    assert len(values) > 1
+    assert all(-58 <= v <= -52 for v in values)
+
+
+def test_status_rssi_is_zero_when_not_connected():
+    demo, ctx, _ = seeded()
+    demo.wifi = "Failed: not found"
+    assert demo.status()["rssi"] == 0
+
+
+def test_status_shape_is_stable():
+    demo, ctx, _ = seeded()
+    s = demo.status()
+    assert set(s) == {"wifi", "home_ip", "rssi", "heap"}
+    assert s["heap"] == "180 KB"
+
+
 def test_apply_inactive_pin_discards():
     demo, ctx, _ = seeded()
     ctx.applied["led.output"] = "mono"

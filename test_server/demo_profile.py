@@ -44,6 +44,7 @@ class DemoRuntime:
         self.home_ip = HOME_IP
         self.rssi = -55
         self._join_task = None
+        self._tick = 0
 
     # ── seed / state ────────────────────────────────────────────
 
@@ -72,8 +73,13 @@ class DemoRuntime:
         self.saved_wifi = (self.wifi, self.home_ip, self.rssi)
 
     def status(self):
+        self._tick += 1
+        if self.wifi == "Connected":
+            rssi = -55 + ((self._tick * 5) % 7) - 3
+        else:
+            rssi = 0
         return {"wifi": self.wifi, "home_ip": self.home_ip,
-                "rssi": self.rssi, "heap": "180 KB"}
+                "rssi": rssi, "heap": "180 KB"}
 
     def apply(self, key, value, ctx):
         if key == "wifi.password":
