@@ -305,41 +305,91 @@ test.describe('Navigation and hash', () => {
 })
 
 test.describe('WebSocket notifications', () => {
-  test('shows notification on external change', async ({ page }) => {
+  test('opens the dialog on external change', async ({ page }) => {
     await page.goto('/')
-    await page.waitForTimeout(500)
+    await page.waitForSelector('#config-form:not([aria-busy])')
     await page.request.post('/api/settings/external-change', {
       data: { wifi: { ssid: ['text', 'SSID', { value: 'ExtNet' }] } },
     })
-    await page.waitForTimeout(500)
-    await expect(page.locator('#server-changed')).not.toBeHidden()
-    await expect(page.locator('#notif-load')).not.toBeHidden()
-    await expect(page.locator('#notif-keep')).not.toBeHidden()
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    const cells = page.locator('#server-dialog tbody tr td')
+    await expect(cells.nth(0)).toHaveText('SSID')
+    await expect(cells.nth(1)).toHaveText('MyNetwork')
+    await expect(cells.nth(2)).toHaveText('ExtNet')
+    await page.locator('#server-apply').click()
+    await expect(page.locator('#server-dialog')).toBeHidden()
+    await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('ExtNet')
   })
 
-  test('Load button accepts server change', async ({ page }) => {
+  test('Apply server preserves a lower local edit', async ({ page }) => {
     await page.goto('/')
-    await page.waitForTimeout(500)
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    await page.fill('[name="wifi.password"]', 'secret')
+    await page.locator('details#gpio summary').click()
+    await page.fill('[name="gpio.pin"]', '35')
+    await page.locator('[name="gpio.pin"]').blur()
+    await expect(page.locator('#btn-save-apply')).toBeVisible({ timeout: 5000 })
     await page.request.post('/api/settings/external-change', {
       data: { wifi: { ssid: ['text', 'SSID', { value: 'LoadNet' }] } },
     })
-    await page.waitForTimeout(500)
-    await page.locator('#notif-load').click()
-    await expect(page.locator('#server-changed')).toBeHidden()
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await page.locator('#server-apply').click()
+    await expect(page.locator('#server-dialog')).toBeHidden()
     await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('LoadNet')
+    await expect(page.locator('[name="gpio.pin"]')).toHaveValue('35')
+    await expect(page.locator('#btn-save-apply')).toBeVisible()
   })
 
-  test('Keep button preserves local value', async ({ page }) => {
+  test('Keep mine preserves local value and sends only the row', async ({ page, request }) => {
     await page.goto('/')
-        await page.locator('[name="wifi.ssid"]').fill('LocalVal')
-    await page.locator('[name="wifi.password"]').focus()
-    await page.waitForSelector('#config-form:not([aria-busy])', { timeout: 5000 })
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    await page.locator('[name="wifi.ssid"]').fill('LocalVal')
+    await page.locator('[name="wifi.ssid"]').blur()
+    await expect.poll(async () => {
+      return (await (await request.get('/api/test/apply-log')).json()).keys
+    }).toEqual(['wifi.ssid'])
     await page.request.post('/api/settings/external-change', {
       data: { wifi: { ssid: ['text', 'SSID', { value: 'ExtVal' }] } },
     })
-    await page.waitForSelector('#server-changed:not([hidden])', { timeout: 5000 })
-    await page.locator('#notif-keep').click()
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await page.locator('#server-keep').click()
+    await expect(page.locator('#server-dialog')).toBeHidden()
     await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('LocalVal')
+    await expect.poll(async () => {
+      const keys = (await (await request.get('/api/test/apply-log')).json()).keys
+      return keys
+    }).toEqual(['wifi.ssid', 'wifi.ssid'])
+  })
+
+  test('Save stays disabled while the dialog is open', async ({ page }) => {
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    await page.fill('[name="wifi.password"]', 'secret')
+    await page.locator('[name="wifi.password"]').blur()
+    await expect(page.locator('#btn-save-apply')).toBeVisible({ timeout: 5000 })
+    await page.request.post('/api/settings/external-change', {
+      data: { wifi: { ssid: ['text', 'SSID', { value: 'LoadNet' }] } },
+    })
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await expect(page.locator('#btn-save-apply')).toBeDisabled()
+    await page.locator('#server-apply').click()
+    await expect(page.locator('#server-dialog')).toBeHidden()
+    await expect(page.locator('#btn-save-apply')).toBeEnabled()
+  })
+
+  test('Escape and backdrop clicks do not close the dialog', async ({ page }) => {
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    await page.request.post('/api/settings/external-change', {
+      data: { wifi: { ssid: ['text', 'SSID', { value: 'LoadNet' }] } },
+    })
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await page.mouse.click(5, 5)
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await page.locator('#server-apply').click()
+    await expect(page.locator('#server-dialog')).toBeHidden()
   })
 
   test('reconnect with a pending edit resends only the edited field', async ({ page, request }) => {

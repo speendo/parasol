@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+function resetServerDialog() {
+  var dlg = document.getElementById('server-dialog')
+  if (dlg && dlg.open) dlg.close()
+  if (window.__test) window.__test.pendingServer = []
+}
+
 describe('serialize', () => {
   beforeEach(() => {
     document.querySelector('#config-form').innerHTML = `
@@ -208,11 +214,29 @@ describe('updateUI', () => {
   })
 })
 
-describe('server-change prompt gates Save', function () {
-  beforeEach(function () {
-    document.querySelector('#config-form').innerHTML = '<input name="wifi.ssid" value="old" />'
+describe('server-change dialog', function () {
+  function pushSettings(data) {
+    window.__test.receiveWSMessage({
+      data: JSON.stringify({ type: 'settings', _meta: { dirty: true }, data: data }),
+    })
+  }
+
+  function setupDialog() {
+    var dlg = document.getElementById('server-dialog')
+    if (dlg.open) dlg.close()
+    window.__test.pendingServer = []
+    document.querySelector('#config-form').innerHTML =
+      '<input name="wifi.ssid" value="old" />' +
+      '<input type="password" name="wifi.secret" value="localpass" />' +
+      '<input type="range" name="led.brightness" value="10" min="0" max="255" />'
     window.__test.groups = [
-      { id: 'wifi', fields: [{ key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'old' } }] },
+      { id: 'wifi', fields: [
+        { key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'old' } },
+        { key: 'secret', type: 'password', label: 'Secret', opts: { value: 'oldpass' } },
+      ] },
+      { id: 'led', fields: [
+        { key: 'brightness', type: 'range', label: 'Brightness', opts: { value: 10 } },
+      ] },
     ]
     window.__test.dirty = false
     window.__test.formInteracted = true
@@ -221,37 +245,137 @@ describe('server-change prompt gates Save', function () {
     window.__test.inFlight = {}
     window.__test.pending = {}
     window.__test.recovering = {}
-    window.__test.lastSent = {}
-    document.getElementById('server-changed').hidden = true
-  })
-
-  afterEach(function () {
-    window.hideNotification()
-  })
-
-  function push(value) {
-    window.__test.receiveWSMessage({ data: JSON.stringify({
-      type: 'settings',
-      _meta: { dirty: true },
-      data: { wifi: { ssid: ['text', 'SSID', { value: value }] } },
-    }) })
+    window.__test.lastSent = { 'wifi.ssid': 'old', 'wifi.secret': 'oldpass', 'led.brightness': 10 }
+    window.setBaseline()
+    window.wireButtons()
+    window.updateUI()
   }
 
-  it('disables Save while the external-change prompt is visible', function () {
+  beforeEach(setupDialog)
+
+  afterEach(function () {
+    var dlg = document.getElementById('server-dialog')
+    if (dlg.open) dlg.close()
+    window.__test.pendingServer = []
+    window.__test.groups = []
+    window.__test.inFlight = {}
+    window.__test.lastSent = {}
+    window.__test.pending = {}
+    window.__test.recovering = {}
+    delete window.__test.onWSSend
+    window.disconnectWS()
+  })
+
+  it('opens a dialog with a local/server table on an external change', function () {
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    var dlg = document.getElementById('server-dialog')
+    expect(dlg.open).toBe(true)
+    var rows = dlg.querySelectorAll('tbody tr')
+    expect(rows.length).toBe(1)
+    expect(rows[0].children[0].textContent).toBe('SSID')
+    expect(rows[0].children[1].textContent).toBe('old')
+    expect(rows[0].children[2].textContent).toBe('new')
+  })
+
+  it('disables Save while the dialog is open and re-enables after Apply or Keep', function () {
     var save = document.getElementById('btn-save-apply')
-    push('new')
-    expect(document.getElementById('server-changed').hidden).toBe(false)
-    expect(save.hidden).toBe(false)
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
     expect(save.disabled).toBe(true)
-    window.hideNotification()
+    document.getElementById('server-apply').click()
+    expect(save.disabled).toBe(false)
+
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'again' }] } })
+    expect(save.disabled).toBe(true)
+    document.getElementById('server-keep').click()
     expect(save.disabled).toBe(false)
   })
 
-  it('disables Save while the conflict prompt is visible', function () {
-    document.querySelector('[name="wifi.ssid"]').value = 'local'
-    push('new')
-    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
-    expect(document.getElementById('btn-save-apply').disabled).toBe(true)
+  it('ignores programmatic Save while the dialog is open', function () {
+    var called = false
+    window.fetch = function () { called = true; return Promise.resolve({ ok: true }) }
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    window.handleSaveApply()
+    expect(called).toBe(false)
+  })
+
+  it('applies only the server rows and keeps other local edits', function () {
+    document.querySelector('[name="led.brightness"]').value = '42'
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    document.getElementById('server-apply').click()
+    expect(document.querySelector('[name="wifi.ssid"]').value).toBe('new')
+    expect(document.querySelector('[name="led.brightness"]').value).toBe('42')
+    expect(window.getPending()).toEqual({ 'led.brightness': 42 })
+    expect(document.getElementById('server-dialog').open).toBe(false)
+  })
+
+  it('keeps mine by sending only the rows', function () {
+    var sent = []
+    window.connectWS()
+    window.__test.wsReady()
+    window.__test.onWSSend = function (data) {
+      var msg = JSON.parse(data)
+      if (msg.action === 'apply') sent.push(msg)
+    }
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    document.getElementById('server-keep').click()
+    expect(sent.length).toBe(1)
+    expect(sent[0].data).toEqual({ wifi: { ssid: ['text', 'SSID', { value: 'old' }] } })
+    expect(document.getElementById('server-dialog').open).toBe(false)
+  })
+
+  it('updates rows live and closes when the last row resolves', function () {
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(1)
+    pushSettings({ wifi: { secret: ['password', 'Secret', { value: 'serverpass' }] } })
+    expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(2)
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'old' }] } })
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(1)
+    expect(window.__test.lastSent['wifi.ssid']).toBe('old')
+    pushSettings({ wifi: { secret: ['password', 'Secret', { value: 'localpass' }] } })
+    expect(document.getElementById('server-dialog').open).toBe(false)
+    expect(window.__test.lastSent['wifi.secret']).toBe('localpass')
+  })
+
+  it('masks password columns for any password field', function () {
+    pushSettings({ wifi: { secret: ['password', 'Secret', { value: 'serverpass' }] } })
+    var cells = document.getElementById('server-dialog').querySelectorAll('tbody tr td')
+    expect(cells[1].textContent).toBe('********')
+    expect(cells[2].textContent).toBe('********')
+  })
+
+  it('does not close on Escape cancel or backdrop click', function () {
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    var dlg = document.getElementById('server-dialog')
+    var ev = new Event('cancel', { cancelable: true })
+    dlg.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(dlg.open).toBe(true)
+    dlg.click()
+    expect(dlg.open).toBe(true)
+  })
+
+  it('renders server values as text, not markup', function () {
+    var payload = '<img src=x onerror="window.__pwned=1">'
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: payload }] } })
+    var dlg = document.getElementById('server-dialog')
+    expect(dlg.querySelector('tbody tr').children[2].textContent).toBe(payload)
+    expect(dlg.querySelector('img')).toBe(null)
+  })
+
+  it('does not open the dialog on a coincidental sync', function () {
+    document.querySelector('[name="wifi.ssid"]').value = 'match'
+    window.setBaseline()
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'match' }] } })
+    expect(document.getElementById('server-dialog').open).toBe(false)
+    expect(window.__test.lastSent['wifi.ssid']).toBe('match')
+  })
+
+  it('does not open the dialog during Reset', function () {
+    window.__test.resetInProgress = true
+    pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
+    expect(document.getElementById('server-dialog').open).toBe(false)
+    expect(document.querySelector('[name="wifi.ssid"]').value).toBe('new')
   })
 })
 
@@ -1772,42 +1896,35 @@ describe('_show_reboot propagation through WS branches', function () {
   });
 });
 
-describe('notif-keep sends each field via WS instead of direct AV mutation', function () {
-  it('notif-keep click sends fields as WS apply, keeps AV shadow unchanged', function () {
-    var sent = {};
-    var originalValues = {};
+describe('keep mine sends rows via WS without mutating AV', function () {
+  it('server-keep sends rows as WS apply and leaves AV untouched until ack', function () {
+    resetServerDialog();
+    var sent = [];
     window.__test.onWSSend = function (data) {
       var msg = JSON.parse(data);
-      if (msg.action === 'apply') {
-        Object.assign(sent, msg.data);
-      }
+      if (msg.action === 'apply') sent.push(msg.data);
     };
-    document.querySelector('#config-form').innerHTML = '<input name="wifi.ssid" value="" />';
+    document.querySelector('#config-form').innerHTML = '<input name="wifi.ssid" value="mine" />';
     window.__test.groups = [{ id: 'wifi', fields: [{ key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'oldVal' } }] }];
-    for (var ci = 0; ci < window.__test.groups.length; ci++) {
-      var grp = window.__test.groups[ci];
-      for (var fi = 0; fi < grp.fields.length; fi++) {
-        var field = grp.fields[fi];
-        originalValues[grp.id + '.' + field.key] = field.opts.value;
-      }
-    }
+    window.__test.inFlight = {};
+    window.__test.lastSent = { 'wifi.ssid': 'oldVal' };
     window.connectWS();
     window.__test.wsReady();
     window.wireButtons();
-    document.getElementById('notif-keep').click();
-    expect(Object.keys(sent).length).toBeGreaterThan(0);
-    for (var ci2 = 0; ci2 < window.__test.groups.length; ci2++) {
-      var grp2 = window.__test.groups[ci2];
-      for (var fi2 = 0; fi2 < grp2.fields.length; fi2++) {
-        var field2 = grp2.fields[fi2];
-        expect(field2.opts.value).toBe(originalValues[grp2.id + '.' + field2.key]);
-      }
-    }
-    // Clean up residual state so subsequent tests are not affected
+    window.__test.receiveWSMessage({ data: JSON.stringify({
+      type: 'settings', _meta: { dirty: true },
+      data: { wifi: { ssid: ['text', 'SSID', { value: 'newVal' }] } },
+    }) });
+    expect(document.getElementById('server-dialog').open).toBe(true);
+    sent = [];
+    document.getElementById('server-keep').click();
+    expect(sent).toEqual([{ wifi: { ssid: ['text', 'SSID', { value: 'mine' }] } }]);
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('newVal');
     window.__test.groups = [];
     window.__test.lastSent = {};
     window.__test.inFlight = {};
     delete window.__test.onWSSend;
+    window.disconnectWS();
   });
 })
 
@@ -2042,34 +2159,27 @@ describe('onWSMessage — all 10 state machine cases', () => {
   }
 
   beforeEach(() => {
-    document.getElementById('server-changed').hidden = true
+    resetServerDialog();
     document.querySelector('#config-form').innerHTML = ''
     window.__test.groups = []
     window.__test.lastSent = {}
     window.__test.inFlight = {}
-    document.getElementById('notif-load').hidden = true
-    document.getElementById('notif-keep').hidden = true
-    document.getElementById('notif-keep-local').hidden = true
-    document.getElementById('notif-accept-server').hidden = true
   })
 
   it('Case 1: no-op when everything is synced', () => {
     setupCase('hello', 'hello', 'hello', false)
     window.__test.receiveWSMessage({ data: serverPush('hello') })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('hello')
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 
-  it('Case 3: shows external notification when server pushes new value while idle', () => {
+  it('Case 3: opens the dialog when server pushes new value while idle', () => {
     setupCase('oldVal', 'oldVal', 'oldVal', false)
     window.__test.receiveWSMessage({ data: serverPush('newServerVal') })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('newServerVal')
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('oldVal')
-    expect(document.getElementById('server-changed').hidden).toBe(false)
-    expect(document.getElementById('notif-load').hidden).toBe(false)
-    expect(document.getElementById('notif-keep').hidden).toBe(false)
-    expect(document.getElementById('notif-keep-local').hidden).toBe(true)
-    expect(document.getElementById('notif-accept-server').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(1)
   })
 
   it('Case 4: silent sync when FV matches server push', () => {
@@ -2077,19 +2187,18 @@ describe('onWSMessage — all 10 state machine cases', () => {
     window.__test.receiveWSMessage({ data: serverPush('match') })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('match')
     expect(window.__test.lastSent['wifi.ssid']).toBe('match')
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 
-  it('Case 5: shows conflict prompt when local and server both changed', () => {
+  it('Case 5: opens the dialog with both local and server values on a collision', () => {
     setupCase('myLocal', 'oldVal', 'oldVal', false)
     window.__test.receiveWSMessage({ data: serverPush('serverChanged') })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('serverChanged')
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('myLocal')
-    expect(document.getElementById('server-changed').hidden).toBe(false)
-    expect(document.getElementById('notif-load').hidden).toBe(true)
-    expect(document.getElementById('notif-keep').hidden).toBe(true)
-    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
-    expect(document.getElementById('notif-accept-server').hidden).toBe(false)
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    var cells = document.getElementById('server-dialog').querySelectorAll('tbody tr td')
+    expect(cells[1].textContent).toBe('myLocal')
+    expect(cells[2].textContent).toBe('serverChanged')
   })
 
   it('Case 8: ignores packet when inFlight and no echo match', () => {
@@ -2496,21 +2605,17 @@ describe('settings push during visible prompt', function () {
     window.__test.lastSent = { 'wifi.ssid': 'oldVal' }
     window.__test.inFlight = {}
     window.__test.dirty = false
-    document.getElementById('server-changed').hidden = true
-    document.getElementById('notif-load').hidden = true
-    document.getElementById('notif-keep').hidden = true
-    document.getElementById('notif-keep-local').hidden = true
-    document.getElementById('notif-accept-server').hidden = true
+    resetServerDialog();
   })
 
-  it('does not overwrite visible conflict prompt with a new one', function () {
+  it('updates the open dialog when a later push changes the value', function () {
     window.__test.receiveWSMessage({
       data: JSON.stringify({
         _dirty: false,
         wifi: { ssid: ['text', 'SSID', { value: 'externalVal' }] },
       }),
     })
-    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
+    expect(document.getElementById('server-dialog').open).toBe(true)
     window.__test.receiveWSMessage({
       data: JSON.stringify({
         _dirty: false,
@@ -2518,10 +2623,11 @@ describe('settings push during visible prompt', function () {
       }),
     })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('thirdVal')
-    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    expect(document.getElementById('server-dialog').querySelectorAll('tbody tr td')[2].textContent).toBe('thirdVal')
   })
 
-  it('does not overwrite visible external notification with a conflict prompt', function () {
+  it('keeps the dialog open with live rows until the last row resolves', function () {
     document.querySelector('#config-form').innerHTML =
       '<input name="wifi.ssid" value="oldVal" />'
     window.__test.receiveWSMessage({
@@ -2530,17 +2636,14 @@ describe('settings push during visible prompt', function () {
         wifi: { ssid: ['text', 'SSID', { value: 'extVal' }] },
       }),
     })
-    expect(document.getElementById('notif-load').hidden).toBe(false)
+    expect(document.getElementById('server-dialog').open).toBe(true)
     window.__test.receiveWSMessage({
       data: JSON.stringify({
         _dirty: false,
-        wifi: { ssid: ['text', 'SSID', { value: 'thirdVal' }] },
+        wifi: { ssid: ['text', 'SSID', { value: 'oldVal' }] },
       }),
     })
-    expect(document.getElementById('notif-load').hidden).toBe(false)
-    expect(document.getElementById('notif-keep').hidden).toBe(false)
-    expect(document.getElementById('notif-keep-local').hidden).toBe(true)
-    expect(document.getElementById('notif-accept-server').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 })
 
@@ -2928,11 +3031,7 @@ describe('partial server update', function () {
     window.__test.lastSent = {}
     window.__test.inFlight = {}
     window.__test.dirty = false
-    document.getElementById('server-changed').hidden = true
-    document.getElementById('notif-load').hidden = true
-    document.getElementById('notif-keep').hidden = true
-    document.getElementById('notif-keep-local').hidden = true
-    document.getElementById('notif-accept-server').hidden = true
+    resetServerDialog();
   })
 
   it('partial update only changes specified fields', function () {
@@ -2990,18 +3089,14 @@ describe('rapid blur events across different fields', function () {
   })
 })
 
-describe('notif-keep-local sends only conflicting fields', () => {
+describe('Keep mine sends only the dialog rows', () => {
   beforeEach(() => {
-    document.getElementById('server-changed').hidden = true
+    resetServerDialog();
     document.querySelector('#config-form').innerHTML = ''
     window.__test.groups = []
     window.__test.lastSent = {}
     window.__test.inFlight = {}
     window.__test.dirty = false
-    document.getElementById('notif-load').hidden = true
-    document.getElementById('notif-keep').hidden = true
-    document.getElementById('notif-keep-local').hidden = true
-    document.getElementById('notif-accept-server').hidden = true
   })
 
   it('sends only conflicting fields, not entire form', () => {
@@ -3035,10 +3130,10 @@ describe('notif-keep-local sends only conflicting fields', () => {
     var pushData = { wifi: { ssid: ['text', 'SSID', { value: 'serverSsid' }] } }
     window.__test.receiveWSMessage({ data: JSON.stringify({ type: 'settings', _dirty: false, data: pushData }) })
 
-    expect(document.getElementById('notif-keep-local').hidden).toBe(false)
+    expect(document.getElementById('server-dialog').open).toBe(true)
 
     sentKeys = []
-    document.getElementById('notif-keep-local').click()
+    document.getElementById('server-keep').click()
 
     expect(sentKeys).toEqual(['wifi.ssid'])
   })
@@ -3123,11 +3218,7 @@ describe('upload lock and file-value exclusion', function () {
     window.__test.lastSent = {}
     document.querySelector('#config-form').innerHTML = ''
     document.getElementById('nav-list').innerHTML = ''
-    document.getElementById('server-changed').hidden = true
-    document.getElementById('notif-load').hidden = true
-    document.getElementById('notif-keep').hidden = true
-    document.getElementById('notif-keep-local').hidden = true
-    document.getElementById('notif-accept-server').hidden = true
+    resetServerDialog();
   })
 
   afterEach(function () {
@@ -3219,7 +3310,7 @@ describe('upload lock and file-value exclusion', function () {
       audio: { clip: ['file', 'Clip', { value: 'new.mp3' }] },
     })})
     expect(document.getElementById('audio.clip-current').textContent).toContain('new.mp3')
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 
   it('restores controls on _meta.uploading:false when no local upload', function () {
@@ -3339,7 +3430,7 @@ describe('ack correlation', () => {
     window.__test.nextId = 1
     window.__test.sent = []
     window.__test.onWSSend = function (d) { window.__test.sent.push(JSON.parse(d)) }
-    document.getElementById('server-changed').hidden = true
+    resetServerDialog();
     window.connectWS()
     window.__test.wsReady()
     // connectWS() sets aria-busy; clear it again so settings pushes are
@@ -3380,7 +3471,7 @@ describe('ack correlation', () => {
     expect(window.__test.pending[1]).toBeUndefined()
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('decided')
     expect(window.__test.groups[0].fields[0].opts.value).toBe('decided')
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 
   it('an ack that omits a key leaves AV and widget unchanged', () => {
@@ -3388,7 +3479,7 @@ describe('ack correlation', () => {
     recv({ type: 'ack', i: 1, d: {} })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('old')
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('new')
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 
   it('a same-value ack writes nothing and shows no prompt', () => {
@@ -3397,7 +3488,7 @@ describe('ack correlation', () => {
     expect(window.__test.groups[0].fields[0].opts.value).toBe('same')
     expect(window.__test.lastSent['wifi.ssid']).toBe('same')
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('same')
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
   })
 
   it('adopts a falsey decided value', () => {
@@ -3413,8 +3504,8 @@ describe('ack correlation', () => {
       ssid: ['text', 'SSID', { value: 'external' }] }}})
     expect(window.__test.groups[0].fields[0].opts.value).toBe('external')
     expect(document.querySelector('[name="wifi.ssid"]').value).toBe('old')
-    expect(document.getElementById('server-changed').hidden).toBe(false)
-    expect(document.getElementById('notif-load').hidden).toBe(false)
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(1)
   })
 
   it('does not rewrite a widget the user has typed into', () => {
@@ -3551,7 +3642,7 @@ describe('ack timeout and recovery', () => {
     window.__test.nextId = 1
     window.__test.sent = []
     window.__test.onWSSend = function (d) { window.__test.sent.push(JSON.parse(d)) }
-    document.getElementById('server-changed').hidden = true
+    resetServerDialog();
     window.connectWS()
     window.__test.wsReady()
     // connectWS() sets aria-busy; clear it again so settings pushes are
@@ -3676,7 +3767,7 @@ describe('ack timeout and recovery', () => {
     recv({ type: 'settings', _meta: {}, data: { wifi: {
       ssid: ['text', 'SSID', { value: 'sent' }] }}})
     expect(window.__test.sent).toEqual([])
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
     expect(window.__test.recovering).toEqual({})
   })
 
@@ -3695,7 +3786,7 @@ describe('ack timeout and recovery', () => {
     recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
       ssid: ['text', 'SSID', { value: 'old' }],
       pass: ['text', 'Pass', { value: '' }] }}})
-    expect(document.getElementById('server-changed').hidden).toBe(true)
+    expect(document.getElementById('server-dialog').open).toBe(false)
     expect(window.__test.inFlight['wifi.pass']).toBe(true)
   })
 

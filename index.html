@@ -58,10 +58,6 @@
       }
       .sticky-bar.top { top: 0; }
       .sticky-bar.bottom { bottom: 0; }
-      .sticky-bar.pending {
-        border-top: 3px solid var(--prsl-warning-color);
-      }
-      #server-changed[hidden] { display: none; }
       .footer-stack { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; width: 100%; }
       .footer-actions { display: flex; gap: .5rem; justify-content: flex-end; }
       #status-row {
@@ -143,14 +139,6 @@
         </nav>
     </header>
 
-  <mark id="server-changed" class="sticky-bar top" role="alert" hidden>
-    <span id="notif-text"></span>
-    <button id="notif-load" hidden>Load</button>
-    <button id="notif-keep" hidden>Keep</button>
-    <button id="notif-keep-local" hidden>Keep all local</button>
-    <button id="notif-accept-server" hidden>Accept all server</button>
-  </mark>
-
     <main class="container">
         <form id="config-form" aria-busy="true">
             <!-- JS populates details sections here -->
@@ -170,6 +158,23 @@
         </div>
       </div>
     </footer>
+
+    <dialog id="server-dialog" aria-labelledby="server-dialog-title">
+      <article>
+        <header><h2 id="server-dialog-title">Server settings changed</h2></header>
+        <p>These fields changed on the server while you were here.</p>
+        <table id="server-dialog-table">
+          <thead><tr><th>Field</th><th>Yours</th><th>Server</th></tr></thead>
+          <tbody id="server-dialog-rows"></tbody>
+        </table>
+        <footer>
+          <div role="group">
+            <button id="server-keep" class="secondary">Keep mine</button>
+            <button id="server-apply">Apply server</button>
+          </div>
+        </footer>
+      </article>
+    </dialog>
 
     <dialog id="reboot-dialog">
       <article>

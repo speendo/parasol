@@ -47,13 +47,22 @@ document.body.innerHTML = `
       </footer>
     </article>
   </dialog>
-  <mark id="server-changed" hidden>
-    <span id="notif-text"></span>
-    <button id="notif-load" hidden></button>
-    <button id="notif-keep" hidden></button>
-    <button id="notif-keep-local" hidden></button>
-    <button id="notif-accept-server" hidden></button>
-  </mark>
+  <dialog id="server-dialog" aria-labelledby="server-dialog-title">
+    <article>
+      <header><h2 id="server-dialog-title">Server settings changed</h2></header>
+      <p>These fields changed on the server while you were here.</p>
+      <table id="server-dialog-table">
+        <thead><tr><th>Field</th><th>Yours</th><th>Server</th></tr></thead>
+        <tbody id="server-dialog-rows"></tbody>
+      </table>
+      <footer>
+        <div role="group">
+          <button id="server-keep" class="secondary">Keep mine</button>
+          <button id="server-apply">Apply server</button>
+        </div>
+      </footer>
+    </article>
+  </dialog>
 `
 
 window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })

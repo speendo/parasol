@@ -8,6 +8,9 @@ var parasol = (function () {
   var statusText = document.getElementById('status-text');
   var statusLive = document.getElementById('status-live');
   var statusDismiss = document.getElementById('status-dismiss');
+  var serverDialog = document.getElementById('server-dialog');
+  var serverApply = document.getElementById('server-apply');
+  var serverKeep = document.getElementById('server-keep');
   var footer = document.querySelector('footer');
   var btnSaveApply = document.getElementById('btn-save-apply');
   var btnReset = document.getElementById('btn-reset');
@@ -37,7 +40,7 @@ var parasol = (function () {
   var formInteracted = false;
   var showReset = false;
   var showReboot = false;
-  var pendingConflicts = [];
+  var pendingServer = [];
   var resetInProgress = false;
   var rebooting = false;
   var localUploading = false;
@@ -172,8 +175,7 @@ var parasol = (function () {
     var alwaysShow = document.querySelector('meta[name="parasol-always-show-save"]');
     alwaysShow = alwaysShow && alwaysShow.content === '1';
     var showBtn = !locked && (dirty || alwaysShow) && formOk;
-    var bar = document.getElementById('server-changed');
-    var pendingChoice = bar && !bar.hidden;
+    var pendingChoice = serverDialog && serverDialog.open;
     btnSaveApply.hidden = !showBtn;
     btnSaveApply.disabled = !showBtn || pendingChoice;
     btnReset.hidden = !(!locked && showReset && (dirty || alwaysShow));
@@ -528,28 +530,54 @@ var parasol = (function () {
 
     updateAV(data);
 
-    var conflicts = [];
-    var externalFields = [];
-    for (var key in changedFields) {
-      var cf = changedFields[key];
-      if (String(cf.fv) === String(cf.oldAV)) {
-        externalFields.push({key: key, label: cf.label, newValue: cf.newAV});
-      } else if (String(cf.fv) !== String(cf.newAV)) {
-        conflicts.push({key: key, label: cf.label, localValue: cf.fv, serverValue: cf.newAV});
-      }
-    }
-
-    var notifBar = document.getElementById('server-changed');
-    var promptActive = notifBar && !notifBar.hidden;
-
     if (resetInProgress) {
       applyAV();
       syncLS();
       resetInProgress = false;
-    } else if (conflicts.length > 0) {
-      if (!promptActive) showConflictPrompt(conflicts);
-    } else if (externalFields.length > 0) {
-      if (!promptActive) showExternalNotification(externalFields);
+      if (serverDialog && serverDialog.open) finishServerDialog();
+      configForm.removeAttribute('aria-busy');
+      return;
+    }
+
+    var oldRows = {};
+    for (var pi = 0; pi < pendingServer.length; pi++) {
+      oldRows[pendingServer[pi].key] = pendingServer[pi];
+    }
+    var keys = {};
+    for (var pk in oldRows) keys[pk] = true;
+    for (var ck in changedFields) keys[ck] = true;
+
+    var nextRows = [];
+    var resolved = [];
+    for (var key in keys) {
+      var parts = key.split('.');
+      var field = findField(parts[0], parts[1]);
+      if (!field) continue;
+      var sGroup = data[parts[0]];
+      var sField = sGroup && sGroup[parts[1]];
+      var serverVal;
+      if (sField && sField instanceof Array && sField.length >= 3 && sField[2]) {
+        serverVal = sField[2].value;
+      } else if (oldRows[key]) {
+        serverVal = oldRows[key].server;
+      } else {
+        continue;
+      }
+      var local = readFormValue(parts);
+      if (local === undefined) continue;
+      if (String(local) === String(serverVal)) {
+        resolved.push({ key: key, server: serverVal });
+      } else {
+        nextRows.push({ key: key, label: field.label, local: local, server: serverVal });
+      }
+    }
+
+    if (nextRows.length > 0) {
+      if (resolved.length) syncResolved(resolved);
+      showServerChanges(nextRows);
+    } else if (serverDialog && serverDialog.open) {
+      if (resolved.length) syncResolved(resolved);
+      finishServerDialog();
     } else {
       applyAV();
       syncLS();
@@ -877,44 +905,82 @@ var parasol = (function () {
     return el.value;
   }
 
-  /** Return a comma-separated list of labels from an array of field objects. @param {Array} fields @returns {string} */
-  function fieldLabels(fields) {
-    return fields.map(function (f) { return f.label; }).join(', ');
-  }
-
-  /** Show the "Server settings changed" notification bar (external update, user idle). @param {Array} fields */
-  function showExternalNotification(fields) {
-    var bar = document.getElementById('server-changed');
-    var text = document.getElementById('notif-text');
-    text.textContent = 'Server settings changed: ' + fieldLabels(fields);
-    document.getElementById('notif-load').hidden = false;
-    document.getElementById('notif-keep').hidden = false;
-    document.getElementById('notif-keep-local').hidden = true;
-    document.getElementById('notif-accept-server').hidden = true;
-    bar.hidden = false;
+  /** Update the open server-change dialog with the current local/server rows. */
+  function showServerChanges(rows) {
+    pendingServer = rows;
+    var tbody = document.getElementById('server-dialog-rows');
+    while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var parts = row.key.split('.');
+      var field = findField(parts[0], parts[1]);
+      var localText = row.local == null ? '' : String(row.local);
+      var serverText = row.server == null ? '' : String(row.server);
+      if (field && field.type === 'password') {
+        localText = '********';
+        serverText = '********';
+      }
+      var tr = document.createElement('tr');
+      var tdLabel = document.createElement('td');
+      tdLabel.textContent = row.label;
+      var tdLocal = document.createElement('td');
+      tdLocal.textContent = localText;
+      var tdServer = document.createElement('td');
+      tdServer.textContent = serverText;
+      tr.appendChild(tdLabel);
+      tr.appendChild(tdLocal);
+      tr.appendChild(tdServer);
+      tbody.appendChild(tr);
+    }
+    if (!serverDialog.open) serverDialog.showModal();
     updateUI();
   }
 
-  /** Show the conflict resolution prompt when both local and server values changed. @param {Array} conflicts */
-  function showConflictPrompt(conflicts) {
-    pendingConflicts = conflicts;
-    var bar = document.getElementById('server-changed');
-    var text = document.getElementById('notif-text');
-    text.textContent = 'Conflict: ' + fieldLabels(conflicts);
-    document.getElementById('notif-load').hidden = true;
-    document.getElementById('notif-keep').hidden = true;
-    document.getElementById('notif-keep-local').hidden = false;
-    document.getElementById('notif-accept-server').hidden = false;
-    bar.hidden = false;
-    footer.classList.add('pending');
+  /** Resolve rows that now match the local value without touching other edits. */
+  function syncResolved(resolved) {
+    for (var i = 0; i < resolved.length; i++) {
+      var key = resolved[i].key;
+      var parts = key.split('.');
+      var field = findField(parts[0], parts[1]);
+      if (!field) continue;
+      field.opts.value = resolved[i].server;
+      lastSent[key] = resolved[i].server;
+      if (baseline) baseline[key] = resolved[i].server;
+    }
+  }
+
+  /** Close the server-change dialog and clear its pending rows. */
+  function finishServerDialog() {
+    if (serverDialog && serverDialog.open) serverDialog.close();
+    pendingServer = [];
     updateUI();
   }
 
-  /** Hide the server-changed notification bar and remove pending style from footer. */
-  function hideNotification() {
-    document.getElementById('server-changed').hidden = true;
-    footer.classList.remove('pending');
-    updateUI();
+  /** Apply only the server values shown in the dialog, preserving other edits. */
+  function applyServerChanges() {
+    for (var i = 0; i < pendingServer.length; i++) {
+      var row = pendingServer[i];
+      var parts = row.key.split('.');
+      var field = findField(parts[0], parts[1]);
+      if (!field) continue;
+      field.opts.value = row.server;
+      populateFromGroups([{ id: parts[0], fields: [field] }]);
+      lastSent[row.key] = row.server;
+      if (baseline) baseline[row.key] = row.server;
+    }
+    finishServerDialog();
+  }
+
+  /** Keep local values by sending only the dialog rows through WS apply. */
+  function keepMine() {
+    for (var i = 0; i < pendingServer.length; i++) {
+      var row = pendingServer[i];
+      var parts = row.key.split('.');
+      var field = findField(parts[0], parts[1]);
+      if (!field || field.type === 'file') continue;
+      sendToServer(row.key, readFormValue(parts));
+    }
+    finishServerDialog();
   }
 
   /** Reset dirty flag, set baseline, update UI - called after successful save.
@@ -928,6 +994,7 @@ var parasol = (function () {
 
   /** Handle the Save button click: POST pending changes to /api/settings/save. */
   function handleSaveApply() {
+    if (serverDialog && serverDialog.open) return;
     var changes = getPending();
     var count = 0;
     for (var k in changes) count++;
@@ -1235,38 +1302,11 @@ var parasol = (function () {
         document.getElementById('reboot-dialog').close();
       });
     }
-    document.getElementById('notif-load').addEventListener('click', function () {
-      hideNotification();
-      applyAV();
-      syncLS();
-    });
-    document.getElementById('notif-keep').addEventListener('click', function () {
-      hideNotification();
-      for (var ci = 0; ci < groups.length; ci++) {
-        var grp = groups[ci];
-        for (var fi = 0; fi < grp.fields.length; fi++) {
-          var field = grp.fields[fi];
-          var fv = readFormValue([grp.id, field.key]);
-          if (fv === undefined) continue;
-          sendToServer(grp.id + '.' + field.key, fv);
-        }
-      }
-      updateUI();
-    });
-    document.getElementById('notif-keep-local').addEventListener('click', function () {
-      hideNotification();
-      for (var ci = 0; ci < pendingConflicts.length; ci++) {
-        var c = pendingConflicts[ci];
-        var val = readFormValue(c.key.split('.'));
-        if (val !== undefined) sendToServer(c.key, val);
-      }
-      pendingConflicts = [];
-    });
-    document.getElementById('notif-accept-server').addEventListener('click', function () {
-      hideNotification();
-      applyAV();
-      syncLS();
-    });
+    if (serverApply) serverApply.addEventListener('click', applyServerChanges);
+    if (serverKeep) serverKeep.addEventListener('click', keepMine);
+    if (serverDialog) {
+      serverDialog.addEventListener('cancel', function (e) { e.preventDefault(); });
+    }
   }
 
   /**
@@ -1274,7 +1314,7 @@ var parasol = (function () {
    * Bound to DOMContentLoaded.
    */
   async function init() {
-    if (!configForm || !navList || !statusRow || !footer || !btnSaveApply || !btnReset) return;
+    if (!configForm || !navList || !statusRow || !serverDialog || !btnSaveApply || !btnReset) return;
     readAckTimeout();
     wireButtons();
     connectWS();
@@ -1652,6 +1692,7 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'showReset', { get: function () { return showReset; }, set: function (v) { showReset = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'showReboot', { get: function () { return showReboot; }, set: function (v) { showReboot = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'resetInProgress', { get: function () { return resetInProgress; }, set: function (v) { resetInProgress = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'pendingServer', { get: function () { return pendingServer; }, set: function (v) { pendingServer = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'rebooting', { get: function () { return rebooting; }, set: function (v) { rebooting = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'statusGroups', { get: function () { return statusGroups; }, set: function (v) { statusGroups = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'receiveWSMessage', { get: function () { return onWSMessage; }, enumerable: true, configurable: true });
@@ -1703,9 +1744,6 @@ var parasol = (function () {
     sendToServer: sendToServer,
     onUserInput: onUserInput,
     readFormValue: readFormValue,
-    showExternalNotification: showExternalNotification,
-    showConflictPrompt: showConflictPrompt,
-    hideNotification: hideNotification,
     processStatus: processStatus,
   };
 })();

@@ -73,11 +73,6 @@ test.describe('status bar messages', () => {
     await page.waitForSelector('#config-form:not([aria-busy])')
     await expect(page.locator('details#wifi')).toBeVisible()
 
-    await request.post('/api/settings/external-change', {
-      data: { wifi: { ssid: ['text', 'SSID', { value: 'AfterMessage' }] } },
-    })
-    await expect(page.locator('#server-changed')).not.toBeHidden()
-
     await request.post('/api/test/message', {
       data: { level: 'info', message: 'Settings restored' },
     })
@@ -92,10 +87,23 @@ test.describe('status bar messages', () => {
     await page.locator('[name="wifi.ssid"]').fill('StillUsable')
     await page.locator('[name="wifi.password"]').fill('secret')
     await page.locator('[name="wifi.ssid"]').focus()
-    // The open server-change prompt gates Save until the user chooses.
-    await expect(page.locator('#btn-save-apply')).toBeDisabled()
-    await page.locator('#notif-keep').click()
-    await expect(page.locator('#server-changed')).toBeHidden()
-    await expect(page.locator('#btn-save-apply')).toBeEnabled({ timeout: 5000 })
+    await expect(page.locator('#btn-save-apply')).toBeVisible({ timeout: 5000 })
+  })
+
+  test('a message remains visible while the server-change dialog resolves', async ({ page, request }) => {
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+
+    await request.post('/api/settings/external-change', {
+      data: { wifi: { ssid: ['text', 'SSID', { value: 'AfterMessage' }] } },
+    })
+    await expect(page.locator('#server-dialog')).toBeVisible()
+    await request.post('/api/test/message', {
+      data: { level: 'info', message: 'Settings restored' },
+    })
+    await expect(page.locator('#status-text')).toHaveText('Settings restored')
+    await page.locator('#server-keep').click()
+    await expect(page.locator('#server-dialog')).toBeHidden()
+    await expect(page.locator('#status-text')).toHaveText('Settings restored')
   })
 })
