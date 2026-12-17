@@ -6,11 +6,14 @@ import threading
 from pathlib import Path
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from scripts.generate_assets import render_color_css
 
 app = FastAPI()
 
 BASE = Path(__file__).resolve().parent.parent
 FIXTURES = BASE / "test-deps" / "fixtures"
+PARASOL_COLOR_CSS = render_color_css(
+    json.loads((BASE / "parasol_config.json").read_text()).get("colors"))
 
 # Build-time template values (mirrors parasol_config.json)
 PARASOL_TITLE = "PARASOL"
@@ -853,6 +856,7 @@ async def get_root():
     html = html.replace("{{LOGO}}", PARASOL_LOGO)
     html = html.replace("{{FAVICON}}", PARASOL_FAVICON)
     html = html.replace("{{ACK_TIMEOUT_MS}}", "5000")
+    html = html.replace("{{COLOR_CSS}}", PARASOL_COLOR_CSS)
     return HTMLResponse(html)
 
 

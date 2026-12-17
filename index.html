@@ -9,6 +9,11 @@
     <title>{{TITLE}}</title>
     <link rel="stylesheet" href="pico.jade.min.css">
     <style>
+      :root {
+        --prsl-warning-color: light-dark(#9a5b00, #ffb74d);
+        --prsl-danger-color: light-dark(#b3261e, #ff6b6b);
+      }
+      {{COLOR_CSS}}
       footer {
         display: flex;
         gap: 0.5rem;
