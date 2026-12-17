@@ -759,6 +759,29 @@ async def api_test_reset_uploads():
     return {"ok": True}
 
 
+@app.post("/api/test/reset-demo")
+async def api_test_reset_demo():
+    global demo, _dirty
+    if demo is None:
+        return PlainTextResponse("Not Found", status_code=404)
+    old_task = demo._join_task
+    demo._cancel_join()
+    if old_task is not None:
+        try:
+            await old_task
+        except asyncio.CancelledError:
+            pass
+    nvs_store.clear()
+    applied_store.clear()
+    status_store.clear()
+    _apply_log.clear()
+    demo = demo_profile.DemoRuntime()
+    demo.seed(nvs_store, applied_store, status_store)
+    _dirty = False
+    await broadcast_settings()
+    return {"ok": True}
+
+
 @app.post("/api/test/drop-next-apply")
 async def api_test_drop_next_apply():
     global _drop_next_apply

@@ -982,6 +982,117 @@ describe('upload flow', function () {
   })
 })
 
+describe('ownUpload suppression', function () {
+  var realFetch = window.fetch
+
+  function setupOwnUpload() {
+    resetServerDialog()
+    document.querySelector('#config-form').innerHTML = ''
+    var field = window.createField('file', {
+      key: 'notes', type: 'file', label: 'Notes',
+      opts: { value: 'notes.txt', accept: '.txt' },
+    })
+    document.querySelector('#config-form').appendChild(field)
+    var ta = document.createElement('textarea')
+    ta.name = 'file.contents'
+    ta.value = 'old'
+    document.querySelector('#config-form').appendChild(ta)
+    window.__test.groups = [
+      { id: 'file', fields: [
+        { key: 'notes', type: 'file', label: 'Notes', opts: { value: 'notes.txt', accept: '.txt' } },
+        { key: 'contents', type: 'textarea', label: 'Contents', opts: { value: 'old' } },
+      ] },
+    ]
+    window.__test.fileFields = {}
+    window.__test.formInteracted = true
+    window.__test.localUploading = false
+    window.__test.serverUploading = false
+    window.__test.dirty = false
+    window.__test.inFlight = {}
+    window.__test.pending = {}
+    window.__test.recovering = {}
+    window.__test.lastSent = {}
+    window.__test.ownUpload = null
+    window.setBaseline()
+    window.wireButtons()
+    window.updateUI()
+  }
+
+  function pushFile(notes, contents, dirty) {
+    window.__test.receiveWSMessage({ data: JSON.stringify({
+      type: 'settings', _meta: { dirty: dirty !== false },
+      data: { file: {
+        notes: ['file', 'Notes', { value: notes }],
+        contents: ['textarea', 'Contents', { value: contents }],
+      } },
+    }) })
+  }
+
+  beforeEach(function () {
+    setupOwnUpload()
+    window.fetch = function () { return new Promise(function () {}) }
+  })
+
+  afterEach(function () {
+    window.fetch = realFetch
+    window.__test.ownUpload = null
+    window.__test.localUploading = false
+    resetServerDialog()
+  })
+
+  it('startUpload sets ownUpload and failure clears it while Uploaded keeps it', function () {
+    document.querySelector('#config-form').innerHTML = ''
+    window.__test.fileFields = {}
+    var field = window.createField('file', {
+      key: 'notes', type: 'file', label: 'Notes',
+      opts: { value: 'notes.txt', accept: '.txt' },
+    })
+    document.querySelector('#config-form').appendChild(field)
+    var input = field.querySelector('input[type=file]')
+    selectFile(input, fakeFile('notes.txt', 'text/plain', 5))
+    window.__test.startUpload('file.notes')
+    expect(window.__test.ownUpload).toEqual({
+      key: 'file.notes', snapshot: window.serialize(), label: 'notes.txt',
+    })
+    window.__test.finishUpload(null, 'Upload cancelled')
+    expect(window.__test.ownUpload).toBe(null)
+    window.__test.ownUpload = { key: 'file.notes', snapshot: window.serialize(), label: 'notes.txt' }
+    window.__test.finishUpload(null, 'Uploaded')
+    expect(window.__test.ownUpload).not.toBe(null)
+  })
+
+  it('ignores pushes lacking the key and intermediate old-label broadcasts', function () {
+    window.__test.ownUpload = { key: 'file.notes', snapshot: window.serialize(), label: 'notes.txt' }
+    window.__test.receiveWSMessage({ data: JSON.stringify({
+      type: 'settings', _meta: { dirty: true },
+      data: { file: { contents: ['textarea', 'Contents', { value: 'server' }] } },
+    }) })
+    expect(window.__test.ownUpload).not.toBe(null)
+    pushFile('notes.txt', 'old')
+    expect(window.__test.ownUpload).not.toBe(null)
+    expect(document.getElementById('server-dialog').open).toBe(false)
+  })
+
+  it('applies the completed upload silently when the form is untouched', function () {
+    window.__test.ownUpload = { key: 'file.notes', snapshot: window.serialize(), label: 'notes.txt' }
+    pushFile('notes.txt (pending)', 'hello')
+    expect(window.__test.ownUpload).toBe(null)
+    expect(document.getElementById('server-dialog').open).toBe(false)
+    expect(document.querySelector('[name="file.contents"]').value).toBe('hello')
+    expect(document.getElementById('file.notes-current').textContent).toContain('notes.txt (pending)')
+    expect(document.getElementById('btn-save-apply').hidden).toBe(false)
+  })
+
+  it('opens the dialog if the form changed while uploading', function () {
+    window.__test.ownUpload = { key: 'file.notes', snapshot: window.serialize(), label: 'notes.txt' }
+    document.querySelector('[name="file.contents"]').value = 'edited'
+    pushFile('notes.txt (pending)', 'hello')
+    expect(window.__test.ownUpload).toBe(null)
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    expect(document.getElementById('server-dialog').querySelector('tbody tr').children[0].textContent).toBe('Contents')
+  })
+})
+
 describe('beforeunload during upload', function () {
   var sock
   var realWS = window.WebSocket

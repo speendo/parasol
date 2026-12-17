@@ -46,6 +46,7 @@ var parasol = (function () {
   var localUploading = false;
   var serverUploading = false;
   var activeUpload = null;
+  var ownUpload = null;
 
   /** Write a status row and the plain-word live region. */
   function setStatus(level, msg) {
@@ -500,6 +501,27 @@ var parasol = (function () {
     maybeSync();
 
     syncFileLabels(data);
+
+    if (ownUpload) {
+      var og = ownUpload.key.split('.');
+      var pushedField = data[og[0]] && data[og[0]][og[1]];
+      if (pushedField) {
+        var pushedLabel = pushedField[2] ? pushedField[2].value : undefined;
+        if (String(pushedLabel) !== String(ownUpload.label)) {
+          var sameForm = JSON.stringify(serialize()) === JSON.stringify(ownUpload.snapshot);
+          ownUpload = null;
+          if (sameForm) {
+            updateAV(data);
+            applyAV();
+            syncLS();
+            dirty = metaVal(msg, 'dirty', '_dirty') === true;
+            configForm.removeAttribute('aria-busy');
+            updateUI();
+            return;
+          }
+        }
+      }
+    }
 
     var changedFields = {};
     for (var ci = 0; ci < groups.length; ci++) {
@@ -1458,6 +1480,7 @@ var parasol = (function () {
   /** Finish an upload: clear the lock, hide progress/Cancel, show a message. */
   function finishUpload(f, msg) {
     localUploading = false;
+    if (msg !== 'Uploaded') ownUpload = null;
     if (f) {
       f.progress.hidden = true;
       f.cancel.hidden = true;
@@ -1494,6 +1517,7 @@ var parasol = (function () {
   function startUpload(key) {
     var f = fileFields[key];
     if (!f || !f.valid || localUploading || serverUploading) return;
+    ownUpload = { key: key, snapshot: serialize(), label: avOf(key) };
     localUploading = true;
     updateUI();
     f.progress.hidden = false;
@@ -1707,6 +1731,8 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'wsRetries', { get: function () { return wsRetries; }, set: function (v) { wsRetries = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'scheduleRebootReconnect', { value: scheduleRebootReconnect, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'startUpload', { value: startUpload, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'finishUpload', { value: finishUpload, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'ownUpload', { get: function () { return ownUpload; }, set: function (v) { ownUpload = v; }, enumerable: true, configurable: true });
   }
 
   return {

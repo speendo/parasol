@@ -210,3 +210,31 @@ def test_default_mode_keeps_the_schema():
     env = {k: v for k, v in os.environ.items() if k != "PARASOL_DEMO"}
     code = CHECK + "assert 'mqtt' in d and 'led' not in d, d.keys()\n"
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_reset_demo_endpoint_resets_runtime_and_stores():
+    env = dict(os.environ, PARASOL_DEMO="1")
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from test_server.main import app\n"
+        "with TestClient(app) as c:\n"
+        "    r = c.post('/api/settings/save', json={'owner': {'email': ['email', 'Email', {'value': 'x@y.z'}]}})\n"
+        "    assert r.status_code == 200\n"
+        "    assert c.get('/api/settings').json()['owner']['email'][2]['value'] == 'x@y.z'\n"
+        "    r = c.post('/api/test/reset-demo')\n"
+        "    assert r.status_code == 200\n"
+        "    d = c.get('/api/settings').json()\n"
+        "    assert d['owner']['email'][2]['value'] == ''\n"
+        "    assert d['demo']['level'][2]['value'] == 'none'\n"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_reset_demo_endpoint_404_without_demo():
+    env = {k: v for k, v in os.environ.items() if k != "PARASOL_DEMO"}
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from test_server.main import app\n"
+        "assert TestClient(app).post('/api/test/reset-demo').status_code == 404\n"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)

@@ -158,7 +158,7 @@ class DemoRuntime:
         ctx.applied["file.notes"] = "notes.txt (pending)"
         ctx.set_dirty(True)
         await ctx.broadcast()
-        await ctx.message("info", "notes.txt uploaded — click Load or Keep")
+        await ctx.message("info", "notes.txt uploaded — Save to keep")
 
     async def reset(self, ctx):
         self._cancel_join()
