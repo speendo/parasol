@@ -29,6 +29,23 @@
 - Status warning/error token names drift between `app.js`, CSS, and tests — unit tests pin the token strings and e2e checks that computed colors actually differ from inherited body text.
 - The test server and committed device assets diverge — test-server HTML injection and `npm run build` asset lengths must agree; `pytest test_server -q` and the CI asset-sync check cover this.
 
+## Playbook: Before and After This Plan
+
+### Before starting
+
+- Work on `feature/blades-css`, stacked on the unmerged `feature/0.11-preview` branch. Do not merge the preview branch yet.
+- Finish this plan before the preview look-and-feel sign-off (Task 14 of `2026-11-30-client-fixes-and-preview.md`): the CSS replacement changes the visual baseline, so reviewing the preview before it would be wasted work.
+- The 0.10.0 release gate is independent and still open: `docs/release/0.10-hardware.md` is unchecked, no `v0.10.0` tag exists, and `README.md` install URLs still target `v0.9.0`. Do not tag or bump install URLs in this plan.
+- If network access to jsDelivr is unavailable, use the committed/cached Blades v3.1.4 file with the exact checksum in Task 3; do not hand-edit the vendored CSS.
+
+### After this plan is merged
+
+1. **Finish preview sign-off (0.11 UI).** Review the preview at desktop and narrow widths with the new CSS; make only labels/help/order/seed changes. Append `; preview approved <YYYY-MM-DD>` to the `Status:` line of `docs/superpowers/specs/2026-11-29-demo-example-design.md`, then merge `feature/0.11-preview` (including this branch) to `main`.
+2. **Write and execute the demo firmware plan.** `examples/demo` (PlatformIO project, schema-matching registrations, LittleFS/NVS/LED/Wi-Fi/serial behaviors) + `scripts/check_demo_schema.py` drift guard + CI build step. This is blocked on the frozen preview schema.
+3. **Write and execute the showcase/0.11 release plan.** Static showcase (`showcase/mock.js`, `scripts/build_showcase.py`, `.github/workflows/pages.yml`, `tests/showcase/` with Playwright), then 0.11 docs/presentation pass, stability/semver, PlatformIO distribution, demo hardware session, and the 0.11.0 release.
+4. **Run the 0.10.0 hardware gate.** Complete `docs/release/0.10-hardware.md`, then merge/tag `v0.10.0`, wait for the release job, and update README install URLs to `v0.10.0`.
+5. **Refresh `docs/BACKLOG.md`.** Record the Blades CSS/colors work as done and keep the open 0.10 and 0.11 gates accurate. The backlog remains the living source of truth; this plan is historical after merge.
+
 ---
 
 ### Task 1: Add configurable color CSS and render it in the page and test server
