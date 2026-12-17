@@ -512,10 +512,10 @@ serves, so the showcase cannot show a different UI.
   every apply, and it never logs the password. DevTools becomes the showcase's
   serial monitor; the banner says so. The real firmware never sends its serial
   log to a browser.
-- `scripts/build_showcase.py` renders the `index.html` placeholders, copies
-  `app.min.js`, `pico.jade.min.css`, logo and favicon, inlines the schema,
-  injects `<script src="mock.js">`, adds a simulated-device banner, and writes
-  `_site/`.
+- `scripts/build_showcase.py` renders the `index.html` placeholders (including
+  `{{COLOR_CSS}}` from `parasol_config.json`), copies `app.min.js`,
+  `pico.jade.min.css`, logo and favicon, inlines the schema, injects
+  `<script src="mock.js">`, adds a simulated-device banner, and writes `_site/`.
 - Nothing calls the network. If a request slips through, the showcase test
   fails on the failed request.
 
