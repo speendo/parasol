@@ -45,6 +45,7 @@ class DemoRuntime:
         self.rssi = -55
         self._join_task = None
         self._tick = 0
+        self._change_count = 0
 
     # ── seed / state ────────────────────────────────────────────
 
@@ -134,9 +135,23 @@ class DemoRuntime:
 
         if ctx.applied.get("file.contents") is not None:
             ctx.applied["file.notes"] = "notes.txt"
+
+        level = ctx.applied.get("demo.level", "none")
+        if level in ("info", "warning", "error"):
+            text = ctx.applied.get("demo.text", "")
+            if text:
+                await ctx.message(level, text)
+
+        simulate = ctx.applied.get("demo.change") is True
+
         self.saved = dict(ctx.applied)
         self.saved_password = self.password
         self.saved_wifi = (self.wifi, self.home_ip, self.rssi)
+
+        if simulate:
+            self._change_count += 1
+            ctx.applied["owner.email"] = "changed%d@example.com" % self._change_count
+            await ctx.message("info", "Simulated a server change to Owner email")
 
     async def upload_end(self, name, body, ctx):
         ctx.applied["file.contents"] = body.decode("utf-8", "replace")[:2048]

@@ -20,14 +20,20 @@ def field_keys():
 
 
 def test_groups_and_counts():
-    assert set(SETTINGS) == {"wifi", "led", "file", "owner", "advanced"}
+    assert set(SETTINGS) == {"wifi", "led", "file", "owner", "advanced", "demo"}
     assert set(STATUS) == {"device"}
     keys = field_keys()
-    assert len(keys) == 16
+    assert len(keys) == 19
     types = [SETTINGS[g][k][0] for g, k in keys]
     assert set(types) == TYPES
     assert types.count("select") == 2
     assert types.count("number") == 2
+    assert types.count("radio") == 2
+    assert types.count("checkbox") == 2
+    assert SETTINGS["demo"]["level"][0] == "radio"
+    assert [o[0] for o in SETTINGS["demo"]["level"][2]["options"]] == [
+        "none", "info", "warning", "error"]
+    assert SETTINGS["demo"]["text"][2]["value"] == "Test message"
     assert {k for k in STATUS["device"] if k != "label"} == {
         "chip", "mac", "uptime", "heap", "ap_ip", "home_ip", "wifi", "rssi"}
 
@@ -132,6 +138,39 @@ def test_save_joins_and_5g_fails():
 
     ctx, _ = asyncio.run(run(""))
     assert ctx.status["device.wifi"] == "Idle"
+
+
+def test_demo_message_fires_on_save():
+    async def run():
+        demo, ctx, sent = seeded()
+        ctx.applied["demo.text"] = "Boom"
+        await demo.save({"demo": {"level": ["radio", "Message level", {"value": "warning"}]}}, ctx)
+        assert ("warning", "Boom") in sent
+        assert ctx.applied["demo.level"] == "warning"
+    asyncio.run(run())
+
+
+def test_demo_message_none_is_silent():
+    async def run():
+        demo, ctx, sent = seeded()
+        await demo.save({"demo": {"level": ["radio", "Message level", {"value": "none"}]}}, ctx)
+        assert sent == []
+    asyncio.run(run())
+
+
+def test_demo_change_simulates_and_resets():
+    async def run():
+        demo, ctx, sent = seeded()
+        old = ctx.applied["owner.email"]
+        ctx.applied["demo.change"] = True
+        await demo.save({"demo": {"change": ["checkbox", "Simulate server change", {"value": True}]}}, ctx)
+        assert ctx.applied["demo.change"] is True
+        assert ctx.applied["owner.email"] != old
+        assert any("server change" in text.lower() for _, text in sent)
+        await demo.reset(ctx)
+        assert ctx.applied["owner.email"] == old
+        assert ctx.applied["demo.change"] is True
+    asyncio.run(run())
 
 
 def test_upload_save_reset_note():

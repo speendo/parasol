@@ -30,6 +30,22 @@
       "label": "Advanced",
       "log_level": ["select", "Log level", {"options": [["error", "Error"], ["warn", "Warn"], ["info", "Info"], ["debug", "Debug"]], "value": "info", "help": "Gates chatter"}],
       "manifest_url": ["url", "Manifest URL", {"value": "", "help": "Optional; stored and echoed"}]
+    },
+    "demo": {
+      "label": "Demo",
+      "level": ["radio", "Message level", {
+        "options": [["none", "None"], ["info", "Info"], ["warning", "Warning"], ["error", "Error"]],
+        "value": "none",
+        "help": "Send this message on Save; choose None to stop"
+      }],
+      "text": ["text", "Message text", {
+        "value": "Test message",
+        "help": "Shown in the status bar"
+      }],
+      "change": ["checkbox", "Simulate server change", {
+        "value": false,
+        "help": "On Save, changes Owner email on the server and opens the change dialog"
+      }]
     }
   },
   "status": {
