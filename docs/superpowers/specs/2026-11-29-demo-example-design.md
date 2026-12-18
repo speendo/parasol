@@ -169,14 +169,18 @@ server-change paths (the historical table above is unchanged):
 | Demo | Message text | `text` | `Test message` | Message body (shown in the footer status row) |
 | Demo | Simulate server change | `checkbox` | off | On Save, after the saved snapshot, set Owner email to a unique `changedN@example.com`, emit an info line, and push so the browser opens the server-change dialog |
 
-The selected level and checkbox stay as-is after Save (resetting them
-server-side would show a spurious dialog row); the user chooses None or
-unchecks to stop. Reset restores the old Owner email because the simulated
-change happens after the saved snapshot. Because that simulated change is not
-in the snapshot, the demo remains dirty after Save so Save stays available for
-another simulated change (`changed2@example.com`, …); Reset clears the dirty
-state after restoring the snapshot. The 0.11 firmware plan must register
-the same fields and emit `prsl_message()` from `loop()`.
+The selected level stays as-is after Save (the user chooses None to stop); the
+`change` checkbox is one-shot: when it was checked on Save it is reset to
+`false` before the saved snapshot, so the push includes `change: false` and the
+dialog shows that server-side reset alongside the Owner email row. Choosing
+Apply server unchecks it; the next Save is clean unless the user checks it
+again. Reset restores the old Owner email and keeps `change: false` because
+the simulated change happens after the saved snapshot. Because that simulated
+change is not in the snapshot, the demo remains dirty after Save so Save stays
+available for another check/save (`changed2@example.com`, …); Reset clears the
+dirty state after restoring the snapshot. The LED Enabled help is `Turn the
+LED on or off without changing its settings`. The 0.11 firmware plan must
+register the same fields and emit `prsl_message()` from `loop()`.
 
 Schema papercuts fixed in the same preview: Uptime help is
 `Refreshed every 3 seconds`; Phone gets

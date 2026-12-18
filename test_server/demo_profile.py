@@ -143,6 +143,8 @@ class DemoRuntime:
                 await ctx.message(level, text)
 
         simulate = ctx.applied.get("demo.change") is True
+        if simulate:
+            ctx.applied["demo.change"] = False
 
         self.saved = dict(ctx.applied)
         self.saved_password = self.password

@@ -66,9 +66,10 @@
         align-items: start;
         gap: .5rem;
         width: 100%;
-        padding: .35rem .5rem;
-        border-left: 3px solid var(--status-color, var(--prsl-info-color));
-        background: var(--status-bg, transparent);
+        padding: .5rem .75rem;
+        border-left: .25rem solid var(--status-color, var(--prsl-info-color));
+        border-radius: var(--pico-border-radius);
+        background: color-mix(in srgb, var(--status-color, var(--prsl-info-color)) 10%, var(--pico-background-color));
       }
       #status-row[hidden] { display: none; }
       #status-row[data-level="info"] { --status-color: var(--prsl-info-color); }

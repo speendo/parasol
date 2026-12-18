@@ -6,7 +6,7 @@
 - Client: same-tab uploads apply silently when the form is untouched (intermediate `_meta.uploading` broadcasts are ignored until the upload label changes); an edit during upload opens the dialog, and other tabs still get it.
 - Preview schema: add Demo message controls (Info/Warning/Error radio, text, simulated server change), uptime refresh help, constrained phone input (`pattern`, `inputmode`, `maxlength`, placeholder), and drifting mock RSSI while Connected.
 - Tests: add the demo-mode Playwright config/script (`test:e2e:demo`) and `/api/test/reset-demo`; upload message copy is now “Save to keep”.
-- JS budget: `app.min.js` 23,538 raw / 8,251 gzip vs 8,092 baseline = **+159 gzip**, inside the 8,259 cap.
+- JS budget: `app.min.js` 23,538 raw / 8,250 gzip vs 8,092 baseline = **+158 gzip**, inside the 8,259 cap.
 
 ## 0.10.0
 - New `prsl_message(level, message)`: broadcast a transient INFO / WARNING / ERROR line to every connected browser. Not stored, no ack, no effect on dirty state. The text is capped at `PRSL_MSG_MAX` (512 bytes); longer text returns `ESP_ERR_INVALID_ARG` before any allocation.

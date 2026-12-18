@@ -14,7 +14,7 @@
       "brightness": ["range", "Brightness", {"attrs": {"min": 0, "max": 255, "step": 1}, "value": 128, "help": "PWM duty, or the RGB scale"}],
       "color": ["color", "Color", {"value": "#ff9500", "help": "RGB output only"}],
       "mode": ["radio", "Mode", {"options": [["solid", "Solid"], ["blink", "Blink"]], "value": "solid"}],
-      "enabled": ["switch", "Enabled", {"value": true, "help": "The only off switch"}]
+      "enabled": ["switch", "Enabled", {"value": true, "help": "Turn the LED on or off without changing its settings"}]
     },
     "file": {
       "label": "File",
@@ -44,7 +44,7 @@
       }],
       "change": ["checkbox", "Simulate server change", {
         "value": false,
-        "help": "On Save, changes Owner email on the server and opens the change dialog"
+        "help": "On Save, changes Owner email once and resets this checkbox"
       }]
     }
   },

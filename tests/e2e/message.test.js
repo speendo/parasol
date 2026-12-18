@@ -48,7 +48,7 @@ test.describe('status bar messages', () => {
 
     await expect(page.locator('#status-text')).toHaveText('Could not write config')
     await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
-    await expect(page.locator('#status-icon')).toHaveText('\u2716\uFE0F')
+    await expect(page.locator('#status-icon')).toHaveText('\u274C\uFE0F')
     await expect(page.locator('#status-live')).toHaveText('Error: Could not write config')
     expect(await page.locator('#status-row').evaluate(function (el) {
       return getComputedStyle(el).borderLeftColor

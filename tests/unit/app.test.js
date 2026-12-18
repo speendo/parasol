@@ -1353,7 +1353,7 @@ describe('showError / clearStatus', () => {
     window.showError('Something failed')
     expect(document.getElementById('status-text').textContent).toBe('Something failed')
     expect(document.getElementById('status-row').getAttribute('data-level')).toBe('error')
-    expect(document.getElementById('status-icon').textContent).toBe('\u2716\uFE0F')
+    expect(document.getElementById('status-icon').textContent).toBe('\u274C\uFE0F')
     expect(document.getElementById('status-live').textContent).toBe('Error: Something failed')
   })
 
@@ -1400,7 +1400,7 @@ describe('showMessage', function () {
     expect(document.getElementById('status-row').getAttribute('data-level')).toBe('warning')
     expect(document.getElementById('status-live').textContent).toBe('Warning: Wi-Fi changed')
     recv('error', 'Could not write')
-    expect(document.getElementById('status-icon').textContent).toBe('\u2716\uFE0F')
+    expect(document.getElementById('status-icon').textContent).toBe('\u274C\uFE0F')
     expect(document.getElementById('status-row').getAttribute('data-level')).toBe('error')
     expect(document.getElementById('status-live').textContent).toBe('Error: Could not write')
   })

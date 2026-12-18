@@ -45,6 +45,7 @@ def test_contract_values():
     assert ".txt" in notes["accept"]
     assert notes["max_size"] == 2048
     assert [o[0] for o in SETTINGS["led"]["output"][2]["options"]] == ["mono", "rgb"]
+    assert SETTINGS["led"]["enabled"][2]["help"] == "Turn the LED on or off without changing its settings"
 
 
 def test_uptime_help_and_phone_pattern():
@@ -165,12 +166,12 @@ def test_demo_change_simulates_and_resets():
         old = ctx.applied["owner.email"]
         ctx.applied["demo.change"] = True
         await demo.save({"demo": {"change": ["checkbox", "Simulate server change", {"value": True}]}}, ctx)
-        assert ctx.applied["demo.change"] is True
+        assert ctx.applied["demo.change"] is False
         assert ctx.applied["owner.email"] != old
         assert any("server change" in text.lower() for _, text in sent)
         await demo.reset(ctx)
         assert ctx.applied["owner.email"] == old
-        assert ctx.applied["demo.change"] is True
+        assert ctx.applied["demo.change"] is False
     asyncio.run(run())
 
 

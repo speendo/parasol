@@ -53,7 +53,7 @@ var parasol = (function () {
     msg = msg || '';
     statusRow.hidden = !msg;
     statusRow.setAttribute('data-level', msg ? level : '');
-    var icons = { info: '\u2139\uFE0F', warning: '\u26a0\uFE0F', error: '\u2716\uFE0F' };
+    var icons = { info: '\u2139\uFE0F', warning: '\u26a0\uFE0F', error: '\u274C\uFE0F' };
     var labels = { info: 'Info', warning: 'Warning', error: 'Error' };
     statusIcon.textContent = msg ? icons[level] : '';
     statusText.textContent = msg;

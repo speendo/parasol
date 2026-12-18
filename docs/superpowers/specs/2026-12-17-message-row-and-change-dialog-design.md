@@ -26,9 +26,16 @@ layout.
   does not move with message length; the message wraps in the middle column.
 - `#status-row[data-level]` is `info`, `warning`, or `error` while text is
   present; the row has `hidden` and no level when empty.
-- Accent (icon colour) and left border use the semantic level token:
-  `--prsl-info-color`, `--prsl-warning-color`, `--prsl-danger-color`. Message
-  text stays neutral (`--pico-color`). Tokens use `light-dark()`.
+- Accent (icon colour), left border, and a subtle tinted callout surface use
+  the semantic level token (`--prsl-info-color`, `--prsl-warning-color`,
+  `--prsl-danger-color`). The callout follows Pico's blockquote shape: a
+  `.25rem` left border, padding, and `--pico-border-radius`; the surface mixes
+  a 10% level tint into `--pico-background-color`. Message text stays neutral
+  (`--pico-color`). Tokens use `light-dark()`.
+- Icons use emoji presentation consistently: Info `ℹ️`, Warning `⚠️`, Error
+  `❌` (red cross). The glyph colour comes from the emoji font; the border and
+  tinted background follow the level CSS token (so a customized danger colour
+  changes the callout but not the emoji itself).
 - `--prsl-info-color: light-dark(#0b6bcb, #79c0ff)` is added to `index.html`.
   Warning/danger tokens remain as already defined. `colors` in
   `parasol_config.json` can override any of them. Do not use palette names or
@@ -135,11 +142,14 @@ Detailed in the dated `2026-11-29-demo-example-design.md` addendum. Summary:
 - `Demo` settings group with `level` radio (`none|info|warning|error`, default
   `none`), `text` (default `Test message`), and `change` checkbox (default
   false). On Save, emit the selected message while a level is selected; keep
-  the level and checkbox selected. With `change` checked, snapshot first, then
-  change `owner.email` to a unique `changedN@example.com` and emit an info
-  message; the push opens the dialog. The simulated change leaves the demo
-  dirty (Save stays available for another `changedN` value); Reset restores the
-  pre-simulation snapshot and clears dirty.
+  the level selected. With `change` checked, reset it to `false` before the
+  snapshot, snapshot the old email and false checkbox, then change
+  `owner.email` to a unique `changedN@example.com` and emit an info message.
+  The push opens the dialog showing both the email row and the checkbox reset
+  to false; Apply server accepts both, and the next Save is clean unless the
+  box is checked again. The simulated change leaves the demo dirty (Save stays
+  available for another `changedN` value); Reset restores the pre-simulation
+  snapshot (old email, unchecked box) and clears dirty.
 - Uptime help `Refreshed every 3 seconds`.
 - Phone pattern `[0-9+()\-]{7,20}` (hyphen escaped for JS `v`-mode pattern
   parsing), `inputmode=tel`, `maxlength=20`, placeholder `+1 555 0100`.
