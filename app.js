@@ -1303,7 +1303,6 @@ var parasol = (function () {
    * Bound to DOMContentLoaded.
    */
   async function init() {
-    if (!configForm || !navList || !statusRow || !btnSaveApply || !btnReset) return;
     readAckTimeout();
     wireButtons();
     connectWS();

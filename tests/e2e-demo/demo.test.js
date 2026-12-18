@@ -47,4 +47,6 @@ test('the Demo group simulates once per check and Reset restores the saved snaps
 
   await page.locator('#btn-reset').click()
   await expect(page.locator('[name="owner.email"]')).toHaveValue(first)
+  await expect(page.locator('[name="demo.change"]')).not.toBeChecked()
+  await expect(page.locator('#btn-save-apply')).toBeHidden()
 })

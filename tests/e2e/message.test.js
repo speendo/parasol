@@ -23,9 +23,14 @@ test.describe('status bar messages', () => {
     await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'warning')
     await expect(page.locator('#status-icon')).toHaveText('\u26a0\uFE0F')
     await expect(page.locator('#status-live')).toHaveText('Warning: Wi-Fi changed; reconnect')
-    expect(await page.locator('#status-row').evaluate(function (el) {
-      return getComputedStyle(el).borderLeftColor
-    })).toBe('rgb(154, 91, 0)')
+    const warningStyle = await page.locator('#status-row').evaluate(function (el) {
+      var s = getComputedStyle(el)
+      return { border: s.borderLeftColor, width: s.borderLeftWidth, radius: s.borderTopLeftRadius, bg: s.backgroundColor }
+    })
+    expect(warningStyle.border).toBe('rgb(154, 91, 0)')
+    expect(parseFloat(warningStyle.width)).toBeGreaterThan(0)
+    expect(parseFloat(warningStyle.radius)).toBeGreaterThan(0)
+    expect(warningStyle.bg).not.toBe('rgba(0, 0, 0, 0)')
     expect(await page.locator('#status-icon').evaluate(function (el) {
       return getComputedStyle(el).color
     })).toBe('rgb(154, 91, 0)')
@@ -67,8 +72,9 @@ test.describe('status bar messages', () => {
     })
     await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'warning')
     expect(await page.locator('#status-row').evaluate(function (el) {
-      return getComputedStyle(el).borderLeftColor
-    })).toBe('rgb(255, 183, 77)')
+      var s = getComputedStyle(el)
+      return s.borderLeftColor === 'rgb(255, 183, 77)' && s.backgroundColor !== 'rgba(0, 0, 0, 0)'
+    })).toBe(true)
     expect(await page.locator('#status-icon').evaluate(function (el) {
       return getComputedStyle(el).color
     })).toBe('rgb(255, 183, 77)')
