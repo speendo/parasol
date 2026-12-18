@@ -172,7 +172,10 @@ server-change paths (the historical table above is unchanged):
 The selected level and checkbox stay as-is after Save (resetting them
 server-side would show a spurious dialog row); the user chooses None or
 unchecks to stop. Reset restores the old Owner email because the simulated
-change happens after the saved snapshot. The 0.11 firmware plan must register
+change happens after the saved snapshot. Because that simulated change is not
+in the snapshot, the demo remains dirty after Save so Save stays available for
+another simulated change (`changed2@example.com`, …); Reset clears the dirty
+state after restoring the snapshot. The 0.11 firmware plan must register
 the same fields and emit `prsl_message()` from `loop()`.
 
 Schema papercuts fixed in the same preview: Uptime help is

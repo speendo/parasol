@@ -16,7 +16,7 @@ test('the Demo group fires a warning on Save', async ({ page }) => {
   await expect(page.locator('[name="demo.level"][value="warning"]')).toBeChecked()
 })
 
-test('the Demo group can simulate a server change and open the dialog', async ({ page }) => {
+test('the Demo group can simulate repeated server changes and Reset restores the saved one', async ({ page }) => {
   await page.goto('/')
   await page.locator('#demo summary').click()
   await page.locator('[name="demo.change"]').check()
@@ -25,4 +25,18 @@ test('the Demo group can simulate a server change and open the dialog', async ({
   await expect(page.locator('#server-dialog tbody')).toContainText('Email')
   await page.locator('#server-apply').click()
   await expect(page.locator('[name="owner.email"]')).toHaveValue(/changed\d+@example\.com/)
+  await expect(page.locator('[name="demo.change"]')).toBeChecked()
+  await expect(page.locator('#btn-save-apply')).toBeVisible()
+
+  const first = await page.locator('[name="owner.email"]').inputValue()
+  await page.locator('#btn-save-apply').click()
+  await expect(page.locator('#server-dialog')).toBeVisible()
+  await page.locator('#server-apply').click()
+  const second = await page.locator('[name="owner.email"]').inputValue()
+  expect(second).not.toBe(first)
+  expect(second).toMatch(/^changed\d+@example\.com$/)
+  await expect(page.locator('[name="demo.change"]')).toBeChecked()
+
+  await page.locator('#btn-reset').click()
+  await expect(page.locator('[name="owner.email"]')).toHaveValue(first)
 })

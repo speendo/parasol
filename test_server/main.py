@@ -4,7 +4,7 @@ import time
 import asyncio
 import threading
 from pathlib import Path
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from scripts.generate_assets import render_color_css
 
@@ -281,7 +281,7 @@ async def status_broadcaster():
 
 
 @app.post("/api/settings/save")
-async def api_settings_save(request: Request):
+async def api_settings_save(request: Request, background_tasks: BackgroundTasks):
     global _dirty
     if _uploading:
         return PlainTextResponse("Upload in progress", status_code=409)
@@ -292,9 +292,8 @@ async def api_settings_save(request: Request):
     if not isinstance(data, dict):
         return PlainTextResponse("Body must be a JSON object", status_code=400)
     if demo:
-        await demo.save(data, demo_ctx())
-        _dirty = False
-        await broadcast_settings()
+        _dirty = await demo.save(data, demo_ctx())
+        background_tasks.add_task(broadcast_settings)
         return {}
     for group_id, fields in data.items():
         if group_id.startswith("_"):

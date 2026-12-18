@@ -49,16 +49,16 @@ var parasol = (function () {
 
   /** Write a status row and the plain-word live region. */
   function setStatus(level, msg) {
-    if (level !== 'warning' && level !== 'error') level = 'info';
-    var text = msg || '';
-    statusRow.hidden = !text;
-    statusRow.setAttribute('data-level', text ? level : '');
+    if (level != 'warning' && level != 'error') level = 'info';
+    msg = msg || '';
+    statusRow.hidden = !msg;
+    statusRow.setAttribute('data-level', msg ? level : '');
     var icons = { info: '\u2139\uFE0F', warning: '\u26a0\uFE0F', error: '\u2716\uFE0F' };
     var labels = { info: 'Info', warning: 'Warning', error: 'Error' };
-    statusIcon.textContent = text ? icons[level] : '';
-    statusText.textContent = text;
-    statusLive.textContent = text ? labels[level] + ': ' + text : '';
-    statusDismiss.hidden = !text;
+    statusIcon.textContent = msg ? icons[level] : '';
+    statusText.textContent = msg;
+    statusLive.textContent = msg ? labels[level] + ': ' + msg : '';
+    statusDismiss.hidden = !msg;
   }
 
   /** Show an error message in the status row. @param {string} msg */
@@ -69,6 +69,11 @@ var parasol = (function () {
   /** Clear the status row and its live region. */
   function clearStatus() {
     setStatus('', '');
+  }
+
+  /** Show a transient INFO/WARNING/ERROR message in the status row. */
+  function showMessage(level, msg) {
+    setStatus(level, msg);
   }
 
   /**
@@ -425,7 +430,7 @@ var parasol = (function () {
   function onWSMessage(event) {
     var msg = JSON.parse(event.data);
     if (msg.type === 'status') { processStatus(msg.data); return; }
-    if (msg.type === 'message') { setStatus(msg.level, msg.message); return; }
+    if (msg.type === 'message') { showMessage(msg.level, msg.message); return; }
     wsRetries = 0;
     if (msg.type === 'ack') { onAck(msg); return; }
     if (msg.type !== 'settings' && !msg._meta && !(typeof __DEV__ === 'undefined' || __DEV__)) return;
@@ -1298,7 +1303,7 @@ var parasol = (function () {
    * Bound to DOMContentLoaded.
    */
   async function init() {
-    if (!configForm || !navList || !statusRow || !serverDialog || !btnSaveApply || !btnReset) return;
+    if (!configForm || !navList || !statusRow || !btnSaveApply || !btnReset) return;
     readAckTimeout();
     wireButtons();
     connectWS();

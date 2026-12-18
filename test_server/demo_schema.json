@@ -40,7 +40,7 @@
       }],
       "text": ["text", "Message text", {
         "value": "Test message",
-        "help": "Shown in the status bar"
+        "help": "Shown in the status row"
       }],
       "change": ["checkbox", "Simulate server change", {
         "value": false,

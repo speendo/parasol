@@ -34,6 +34,7 @@ def test_groups_and_counts():
     assert [o[0] for o in SETTINGS["demo"]["level"][2]["options"]] == [
         "none", "info", "warning", "error"]
     assert SETTINGS["demo"]["text"][2]["value"] == "Test message"
+    assert SETTINGS["demo"]["text"][2]["help"] == "Shown in the status row"
     assert {k for k in STATUS["device"] if k != "label"} == {
         "chip", "mac", "uptime", "heap", "ap_ip", "home_ip", "wifi", "rssi"}
 

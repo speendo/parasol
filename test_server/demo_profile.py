@@ -152,6 +152,7 @@ class DemoRuntime:
             self._change_count += 1
             ctx.applied["owner.email"] = "changed%d@example.com" % self._change_count
             await ctx.message("info", "Simulated a server change to Owner email")
+        return simulate
 
     async def upload_end(self, name, body, ctx):
         ctx.applied["file.contents"] = body.decode("utf-8", "replace")[:2048]

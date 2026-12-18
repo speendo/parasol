@@ -137,7 +137,9 @@ Detailed in the dated `2026-11-29-demo-example-design.md` addendum. Summary:
   false). On Save, emit the selected message while a level is selected; keep
   the level and checkbox selected. With `change` checked, snapshot first, then
   change `owner.email` to a unique `changedN@example.com` and emit an info
-  message; the push opens the dialog and Reset restores the old email.
+  message; the push opens the dialog. The simulated change leaves the demo
+  dirty (Save stays available for another `changedN` value); Reset restores the
+  pre-simulation snapshot and clears dirty.
 - Uptime help `Refreshed every 3 seconds`.
 - Phone pattern `[0-9+()\-]{7,20}` (hyphen escaped for JS `v`-mode pattern
   parsing), `inputmode=tel`, `maxlength=20`, placeholder `+1 555 0100`.

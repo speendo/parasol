@@ -25,10 +25,10 @@ test.describe('status bar messages', () => {
     await expect(page.locator('#status-live')).toHaveText('Warning: Wi-Fi changed; reconnect')
     expect(await page.locator('#status-row').evaluate(function (el) {
       return getComputedStyle(el).borderLeftColor
-    })).not.toBe('')
+    })).toBe('rgb(154, 91, 0)')
     expect(await page.locator('#status-icon').evaluate(function (el) {
-      return getComputedStyle(el).color !== getComputedStyle(document.body).color
-    })).toBe(true)
+      return getComputedStyle(el).color
+    })).toBe('rgb(154, 91, 0)')
     await expect(page.locator('#status-dismiss')).toBeVisible()
     await page.locator('#status-dismiss').click()
     await expect(page.locator('#status-text')).toBeEmpty()
@@ -50,6 +50,28 @@ test.describe('status bar messages', () => {
     await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
     await expect(page.locator('#status-icon')).toHaveText('\u2716\uFE0F')
     await expect(page.locator('#status-live')).toHaveText('Error: Could not write config')
+    expect(await page.locator('#status-row').evaluate(function (el) {
+      return getComputedStyle(el).borderLeftColor
+    })).toBe('rgb(179, 38, 30)')
+    expect(await page.locator('#status-icon').evaluate(function (el) {
+      return getComputedStyle(el).color
+    })).toBe('rgb(179, 38, 30)')
+  })
+
+  test('status row uses the dark-scheme warning token', async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    await request.post('/api/test/message', {
+      data: { level: 'warning', message: 'Dark warning' },
+    })
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'warning')
+    expect(await page.locator('#status-row').evaluate(function (el) {
+      return getComputedStyle(el).borderLeftColor
+    })).toBe('rgb(255, 183, 77)')
+    expect(await page.locator('#status-icon').evaluate(function (el) {
+      return getComputedStyle(el).color
+    })).toBe('rgb(255, 183, 77)')
   })
 
   test('dismiss stays in the right column for short and long messages', async ({ page, request }) => {
