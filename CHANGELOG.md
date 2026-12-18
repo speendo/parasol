@@ -1,15 +1,23 @@
 # Changelog
 
+## Unreleased
+- UI: replace archived Pico CSS 2.1.1 with the maintained Blades CSS Pico fork v3.1.4. Keep the `/pico.jade.min.css` path; add configurable `colors` in `parasol_config.json` with Jade defaults, plus semantic `--prsl-warning-color`/`--prsl-danger-color` tokens.
+- Client: replace the status bar and top server-change banner with a fixed footer status row (`[icon] [message] [×]`) using semantic `--prsl-info-color`/`--prsl-warning-color`/`--prsl-danger-color` level tokens and a plain-word live region. Server changes now open a native `<dialog>` with a live `Field | Yours | Server` table (password-masked, text-only cells), all-or-nothing Apply server / Keep mine actions, a Save gate (including programmatic Save), and no Escape/backdrop dismissal.
+- Client: same-tab uploads apply silently when the form is untouched (intermediate `_meta.uploading` broadcasts are ignored until the upload label changes); an edit during upload opens the dialog, and other tabs still get it.
+- Preview schema: add Demo message controls (Info/Warning/Error radio, text, simulated server change), uptime refresh help, constrained phone input (`pattern`, `inputmode`, `maxlength`, placeholder), and drifting mock RSSI while Connected.
+- Tests: add the demo-mode Playwright config/script (`test:e2e:demo`) and `/api/test/reset-demo`; upload message copy is now “Save to keep”.
+- JS budget: `app.min.js` 23,538 raw / 8,250 gzip vs 8,092 baseline = **+158 gzip**, inside the 8,259 cap.
+
 ## 0.10.0
 - New `prsl_message(level, message)`: broadcast a transient INFO / WARNING / ERROR line to every connected browser. Not stored, no ack, no effect on dirty state. The text is capped at `PRSL_MSG_MAX` (512 bytes); longer text returns `ESP_ERR_INVALID_ARG` before any allocation.
-- Client: messages render in the status bar with `ℹ` / `⚠` / `✖`, WARNING in amber and ERROR in red. The bar is a polite live region (`role="status"`) and carries a dismiss button. `clearError()` is renamed `clearStatus()`; a message arriving during a save is no longer erased by the save completing.
+- Client: messages render in the status bar with `ℹ️` / `⚠️` / `✖️`, WARNING in amber and ERROR in red. The bar is a polite live region (`role="status"`) and carries a dismiss button. `clearError()` is renamed `clearStatus()`; a message arriving during a save is no longer erased by the save completing.
 - BREAKING (wire): protocol failures no longer use `type:"error"`. Invalid JSON, a missing/non-numeric apply `i`, invalid `data`, and a missing sync `i` now send `{"type":"message","level":"error","message":"..."}`. The client's `type:"error"` branch is removed.
 - Correctness: the save handler's OOM fallback answers 500 with an initialized message; a sync reply that omits a recovering key drops it instead of re-arming; `prsl_stop()` is documented as a shutdown call (never from `on_save`/`on_reset`/`on_reboot`/`on_upload`) and a stopping guard rejects new HTTP/WS work during teardown. Reconnect-with-unsaved-edit and busy-state failure tests added.
 - Server: `prsl_msg_build()` is host-testable and owns the frame cap, level mapping, and cJSON failure checks.
 - Specs: `2026-11-13-prsl-message-design.md`, `2026-11-15-0.10-message-followups-design.md`.
 - New `prsl_disconnect_clients()`: closes every open WebSocket, wire-neutral. Client ids are snapshotted before closing because `close()` can erase the live list; `prsl_stop()` uses the same path. Used by the secure example on login/logout so a replaced session cannot keep sending `action:"apply"`.
 - Client: the reconnect error clears when the socket opens, range readouts follow programmatic updates, Save is blocked while the server-change prompt is open, and a reboot reconnects after 8 seconds.
-- JS budget: `app.min.js` 23,547 raw / 8,075 gzip vs 0.9.0 at 22,737 raw / 7,808 gzip. The four client fixes add +244 raw / +66 gzip over the pre-fix build (23,303 / 8,009), inside the +250 gzip cap.
+- JS budget: `app.min.js` 23,556 raw / 8,084 gzip vs 0.9.0 at 22,737 raw / 7,808 gzip. The four client fixes add +253 raw / +75 gzip over the pre-fix build (23,303 / 8,009), inside the +250 gzip cap.
 
 ## 0.9.0
 - BREAKING (wire): `action:"apply"` now requires a numeric `i`. A message without one is a protocol error — nothing is applied, nothing is broadcast, and the sender gets `type:"error"` (no ack is possible, because there is nothing to correlate to).

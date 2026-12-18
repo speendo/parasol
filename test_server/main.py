@@ -1,15 +1,19 @@
 import json
+import os
 import time
 import asyncio
 import threading
 from pathlib import Path
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
+from scripts.generate_assets import render_color_css
 
 app = FastAPI()
 
 BASE = Path(__file__).resolve().parent.parent
 FIXTURES = BASE / "test-deps" / "fixtures"
+PARASOL_COLOR_CSS = render_color_css(
+    json.loads((BASE / "parasol_config.json").read_text()).get("colors"))
 
 # Build-time template values (mirrors parasol_config.json)
 PARASOL_TITLE = "PARASOL"
@@ -89,6 +93,15 @@ STATUS = {
     },
 }
 
+# Demo profile: opt-in with PARASOL_DEMO=1; the default schema above is the
+# e2e fixture and must stay byte-for-byte unchanged.
+demo = None
+if os.getenv("PARASOL_DEMO") == "1":
+    from . import demo_profile
+    SETTINGS = demo_profile.SETTINGS
+    STATUS = demo_profile.STATUS
+    demo = demo_profile.DemoRuntime()
+
 nvs_store: dict[str, object] = {}
 applied_store: dict[str, object] = {}
 status_store: dict[str, object] = {}
@@ -143,6 +156,8 @@ async def startup():
             if val is not None:
                 store_key = group_id + "." + key
                 status_store[store_key] = val
+    if demo:
+        demo.seed(nvs_store, applied_store, status_store)
     asyncio.ensure_future(status_broadcaster())
 
 
@@ -159,11 +174,16 @@ def build_settings():
             if store_key in applied_store:
                 opts["value"] = applied_store[store_key]
             group[key] = [ftype, flabel, opts]
+        if demo and "label" in fields:
+            group["label"] = fields["label"]
         result[group_id] = group
     return result
 
 
 def build_status():
+    if demo:
+        for k, v in demo.status().items():
+            status_store["device." + k] = v
     elapsed = time.time() - start_time
     hours = int(elapsed // 3600)
     minutes = int((elapsed % 3600) // 60)
@@ -189,6 +209,8 @@ def build_status():
                 store_key = group_id + "." + key
                 opts["value"] = status_store.get(store_key, opts.get("value", ""))
             group[key] = [ftype, flabel, opts]
+        if demo and "label" in fields:
+            group["label"] = fields["label"]
         result[group_id] = group
     return result
 
@@ -218,6 +240,31 @@ async def broadcast_settings():
             connected.discard(client)
 
 
+def _set_dirty(v):
+    global _dirty
+    _dirty = v
+
+
+async def broadcast_message(level, text):
+    payload = {"type": "message", "level": level, "message": text}
+    for client in list(connected):
+        try:
+            await client.send_json(payload)
+        except Exception:
+            connected.discard(client)
+
+
+def demo_ctx():
+    async def message(level, text):
+        await broadcast_message(level, text)
+
+    async def broadcast():
+        await broadcast_settings()
+
+    return demo_profile.DemoCtx(nvs_store, applied_store, status_store,
+                                message, broadcast, _set_dirty)
+
+
 async def status_broadcaster():
     while True:
         await asyncio.sleep(3)
@@ -234,7 +281,8 @@ async def status_broadcaster():
 
 
 @app.post("/api/settings/save")
-async def api_settings_save(request: Request):
+async def api_settings_save(request: Request, background_tasks: BackgroundTasks):
+    global _dirty
     if _uploading:
         return PlainTextResponse("Upload in progress", status_code=409)
     try:
@@ -243,6 +291,10 @@ async def api_settings_save(request: Request):
         return PlainTextResponse("Invalid JSON", status_code=400)
     if not isinstance(data, dict):
         return PlainTextResponse("Body must be a JSON object", status_code=400)
+    if demo:
+        _dirty = await demo.save(data, demo_ctx())
+        background_tasks.add_task(broadcast_settings)
+        return {}
     for group_id, fields in data.items():
         if group_id.startswith("_"):
             continue
@@ -260,7 +312,6 @@ async def api_settings_save(request: Request):
                 store_key = group_id + "." + key
                 nvs_store[store_key] = opts["value"]
                 applied_store[store_key] = opts["value"]
-    global _dirty
     # Promote deferred uploads to their committed path before clearing dirty.
     for store_key, tmp in list(_pending.items()):
         final = FINAL_PATHS[store_key]
@@ -311,6 +362,8 @@ async def events_ws(ws: WebSocket):
                     await ws.close(code=1011)
                     return
                 ack_e, applied, rejected = {}, 0, False
+                ctx = demo_ctx() if demo else None
+                messages = []
                 for group_key, fields in data.items():
                     if rejected:
                         break
@@ -320,11 +373,18 @@ async def events_ws(ws: WebSocket):
                             continue
                         store_key = group_key + "." + field_key
                         value = field_arr[2].get("value")
-                        if store_key == "gpio.reject":
+                        if demo:
+                            value, msg = demo.apply(store_key, value, ctx)
+                            if msg:
+                                messages.append(msg)
+                            applied_store[store_key] = value
+                            _apply_log.append(store_key)
+                            applied += 1
+                        elif store_key == "gpio.reject":
                             ack_e[store_key] = "rejected"
                             rejected = True        # abort-on-first, like prsl_apply_body
                             break
-                        if store_key == "gpio.transform" and \
+                        elif store_key == "gpio.transform" and \
                                 isinstance(value, (int, float)) and not isinstance(value, bool):
                             applied_store[store_key] = value * 2
                             _apply_log.append(store_key)
@@ -356,6 +416,9 @@ async def events_ws(ws: WebSocket):
                         store_key = group_key + "." + field_key
                         ack_d[store_key] = applied_store.get(store_key, schema_entry[2].get("value"))
                 await ws.send_json({"type": "ack", "i": i, "d": ack_d, "e": ack_e})
+                if demo:
+                    for m in messages:
+                        await broadcast_message("info", m)
                 if applied:
                     _dirty = any(applied_store.get(k) != nvs_store.get(k) for k in applied_store)
                     await broadcast_settings()
@@ -459,6 +522,11 @@ async def api_settings_reset():
     _drop_next_apply = False
     if _uploading:
         return PlainTextResponse("Upload in progress", status_code=409)
+    if demo:
+        await demo.reset(demo_ctx())
+        _dirty = False
+        await broadcast_settings()
+        return {}
     nvs_store.clear()
     applied_store.clear()
     # Discard any deferred (pending) uploads.
@@ -637,6 +705,10 @@ async def api_upload_put(group: str, key: str, request: Request,
         _uploading = False
         await broadcast_settings()
 
+    if demo and store_key == "file.notes":
+        await demo.upload_end(name, body, demo_ctx())
+        return PlainTextResponse("OK", status_code=200)
+
     if store_key == "config.file":
         # Immediate commit.
         final = FINAL_PATHS[store_key]
@@ -686,6 +758,29 @@ async def api_test_reset_uploads():
     return {"ok": True}
 
 
+@app.post("/api/test/reset-demo")
+async def api_test_reset_demo():
+    global demo, _dirty
+    if demo is None:
+        return PlainTextResponse("Not Found", status_code=404)
+    old_task = demo._join_task
+    demo._cancel_join()
+    if old_task is not None:
+        try:
+            await old_task
+        except asyncio.CancelledError:
+            pass
+    nvs_store.clear()
+    applied_store.clear()
+    status_store.clear()
+    _apply_log.clear()
+    demo = demo_profile.DemoRuntime()
+    demo.seed(nvs_store, applied_store, status_store)
+    _dirty = False
+    await broadcast_settings()
+    return {"ok": True}
+
+
 @app.post("/api/test/drop-next-apply")
 async def api_test_drop_next_apply():
     global _drop_next_apply
@@ -701,16 +796,7 @@ async def api_test_apply_log():
 @app.post("/api/test/message")
 async def api_test_message(body: dict):
     """Broadcast a prsl_message frame to every connected client."""
-    payload = {
-        "type": "message",
-        "level": body.get("level", "info"),
-        "message": body.get("message", ""),
-    }
-    for client in list(connected):
-        try:
-            await client.send_json(payload)
-        except Exception:
-            connected.discard(client)
+    await broadcast_message(body.get("level", "info"), body.get("message", ""))
     return {"ok": True}
 
 
@@ -792,6 +878,7 @@ async def get_root():
     html = html.replace("{{LOGO}}", PARASOL_LOGO)
     html = html.replace("{{FAVICON}}", PARASOL_FAVICON)
     html = html.replace("{{ACK_TIMEOUT_MS}}", "5000")
+    html = html.replace("{{COLOR_CSS}}", PARASOL_COLOR_CSS)
     return HTMLResponse(html)
 
 

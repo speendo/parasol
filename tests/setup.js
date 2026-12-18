@@ -22,12 +22,18 @@ document.body.innerHTML = `
     </nav>
   </header>
   <form id="config-form"></form>
-  <div id="status-bar"></div>
   <span id="status-live" role="status"></span>
-  <button id="status-dismiss" type="button" aria-label="Dismiss message" hidden>&times;</button>
-  <footer></footer>
-  <button id="btn-save-apply"></button>
-  <button id="btn-reset" hidden></button>
+  <footer>
+    <div id="status-row" hidden>
+      <span id="status-icon" aria-hidden="true"></span>
+      <span id="status-text"></span>
+      <button id="status-dismiss" type="button" aria-label="Dismiss message">×</button>
+    </div>
+    <div class="footer-actions" role="group">
+      <button id="btn-reset" class="secondary" hidden></button>
+      <button id="btn-save-apply" disabled hidden></button>
+    </div>
+  </footer>
   <dialog id="reboot-dialog">
     <article>
       <header>
@@ -41,13 +47,22 @@ document.body.innerHTML = `
       </footer>
     </article>
   </dialog>
-  <mark id="server-changed" hidden>
-    <span id="notif-text"></span>
-    <button id="notif-load" hidden></button>
-    <button id="notif-keep" hidden></button>
-    <button id="notif-keep-local" hidden></button>
-    <button id="notif-accept-server" hidden></button>
-  </mark>
+  <dialog id="server-dialog" aria-labelledby="server-dialog-title">
+    <article>
+      <header><h2 id="server-dialog-title">Server settings changed</h2></header>
+      <p>These fields changed on the server while you were here.</p>
+      <table id="server-dialog-table">
+        <thead><tr><th>Field</th><th>Yours</th><th>Server</th></tr></thead>
+        <tbody id="server-dialog-rows"></tbody>
+      </table>
+      <footer>
+        <div role="group">
+          <button id="server-keep" class="secondary">Keep mine</button>
+          <button id="server-apply">Apply server</button>
+        </div>
+      </footer>
+    </article>
+  </dialog>
 `
 
 window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
@@ -68,6 +83,11 @@ window.WebSocket.prototype.close = function () {
   this.readyState = 3;
   if (this.onclose) this.onclose();
 };
+
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+}
 
 const code = readFileSync(resolve(__dirname, '../app.js'), 'utf-8')
 ;(0, eval)(code)

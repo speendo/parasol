@@ -1,5 +1,13 @@
 # `prsl_message` Implementation Spec
 
+> **Superseded UI (2026-12-17):** `#status-bar`, icon-prefixed text, and
+> hard-coded warning/error colors are replaced by the footer status row in
+> `2026-12-17-message-row-and-change-dialog-design.md`: icon, message, and
+> close button in a 3-column grid, semantic level tokens via
+> `--prsl-info-color` / `--prsl-warning-color` / `--prsl-danger-color`,
+> `aria-hidden` icon, and plain-word `#status-live`. The `prsl_message` wire
+> API and no-persistence/no-dirty rules are unchanged.
+
 **Parent:** `2026-11-13-0.10-scope-design.md`
 **Branch:** `feature/0.10-message-api`
 **Goal:** Let firmware broadcast a transient INFO / WARNING / ERROR message

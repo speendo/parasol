@@ -9,15 +9,36 @@
     <title>{{TITLE}}</title>
     <link rel="stylesheet" href="pico.jade.min.css">
     <style>
-      footer {
-        display: flex;
-        gap: 0.5rem;
-        flex-wrap: wrap;
+      :root {
+        --prsl-info-color: light-dark(#0b6bcb, #79c0ff);
+        --prsl-warning-color: light-dark(#9a5b00, #ffb74d);
+        --prsl-danger-color: light-dark(#b3261e, #ff6b6b);
       }
-      #status-bar {
-        margin: 0;
+      {{COLOR_CSS}}
+      #status-dismiss {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 1.6rem;
+        height: 1.6rem;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--pico-muted-color);
+        font-size: 1.2rem;
+        line-height: 1;
+        box-shadow: none;
       }
-      #status-dismiss { padding: .25rem .6rem; }
+      #status-dismiss:hover {
+        background: var(--pico-secondary-background);
+        color: var(--pico-color);
+      }
+      #status-dismiss:focus-visible {
+        outline: 2px solid var(--pico-primary);
+        outline-offset: 2px;
+      }
       .sr-only {
         position: absolute;
         width: 1px;
@@ -37,13 +58,27 @@
       }
       .sticky-bar.top { top: 0; }
       .sticky-bar.bottom { bottom: 0; }
-      .sticky-bar.pending {
-        border-top: 3px solid var(--pico-color-red);
+      .footer-stack { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; width: 100%; }
+      .footer-actions { display: flex; gap: .5rem; justify-content: flex-end; }
+      #status-row {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        align-items: start;
+        gap: .5rem;
+        width: 100%;
+        padding: .5rem .75rem;
+        border-left: .25rem solid var(--status-color, var(--prsl-info-color));
+        border-radius: var(--pico-border-radius);
+        background: color-mix(in srgb, var(--status-color, var(--prsl-info-color)) 10%, var(--pico-background-color));
       }
-      #server-changed[hidden] { display: none; }
-      #status-bar:empty { display: none; }
-      footer .container { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; width: 100%; }
-      footer:not(:has(button:not([hidden]))):has(#status-bar:empty) {
+      #status-row[hidden] { display: none; }
+      #status-row[data-level="info"] { --status-color: var(--prsl-info-color); }
+      #status-row[data-level="warning"] { --status-color: var(--prsl-warning-color); }
+      #status-row[data-level="error"] { --status-color: var(--prsl-danger-color); }
+      #status-icon { color: var(--status-color, var(--prsl-info-color)); font-size: 1.1em; line-height: 1.2; }
+      #status-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+      #status-dismiss { justify-self: end; }
+      footer:not(:has(.footer-actions button:not([hidden]))):has(#status-row[hidden]) {
         display: none;
       }
       details[open]:has([aria-invalid="true"]) summary {
@@ -79,7 +114,7 @@
       }
       #nav-actions summary::after { content: none; }
       #nav-actions .nav-action a {
-        color: var(--pico-color-red);
+        color: var(--prsl-danger-color);
         font-weight: 600;
       }
       .file-msg { display: block; margin-top: 0.25rem; }
@@ -105,14 +140,6 @@
         </nav>
     </header>
 
-  <mark id="server-changed" class="sticky-bar top" role="alert" hidden>
-    <span id="notif-text"></span>
-    <button id="notif-load" hidden>Load</button>
-    <button id="notif-keep" hidden>Keep</button>
-    <button id="notif-keep-local" hidden>Keep all local</button>
-    <button id="notif-accept-server" hidden>Accept all server</button>
-  </mark>
-
     <main class="container">
         <form id="config-form" aria-busy="true">
             <!-- JS populates details sections here -->
@@ -120,15 +147,35 @@
     </main>
 
     <footer class="sticky-bar bottom">
-      <div class="container">
-        <mark id="status-bar"></mark>
-        <button id="status-dismiss" type="button" aria-label="Dismiss message" hidden>&times;</button>
-        <div role="group">
+      <div class="container footer-stack">
+        <div id="status-row" hidden>
+          <span id="status-icon" aria-hidden="true"></span>
+          <span id="status-text"></span>
+          <button id="status-dismiss" type="button" aria-label="Dismiss message">×</button>
+        </div>
+        <div class="footer-actions" role="group">
           <button id="btn-reset" class="secondary" hidden>Reset</button>
           <button id="btn-save-apply" disabled hidden>Save</button>
         </div>
       </div>
     </footer>
+
+    <dialog id="server-dialog" aria-labelledby="server-dialog-title">
+      <article>
+        <header><h2 id="server-dialog-title">Server settings changed</h2></header>
+        <p>These fields changed on the server while you were here.</p>
+        <table id="server-dialog-table">
+          <thead><tr><th>Field</th><th>Yours</th><th>Server</th></tr></thead>
+          <tbody id="server-dialog-rows"></tbody>
+        </table>
+        <footer>
+          <div role="group">
+            <button id="server-keep" class="secondary">Keep mine</button>
+            <button id="server-apply">Apply server</button>
+          </div>
+        </footer>
+      </article>
+    </dialog>
 
     <dialog id="reboot-dialog">
       <article>

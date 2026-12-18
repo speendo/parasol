@@ -2,6 +2,13 @@
 
 Status: **DRAFT** — contract under review.
 
+> **Superseded in 0.11 (2026-12-17):** the Keep/notification handler and the
+> `notif-keep` / `notif-keep-local` controls are replaced by the server-change
+> dialog's **Keep mine** action in
+> `2026-12-17-message-row-and-change-dialog-design.md`. Keep mine still
+> re-sends only the affected rows via the normal WS `apply` → echo cycle; the
+> read-only AV-shadow contract in this spec is unchanged.
+
 ---
 
 ## Part 1: Contract

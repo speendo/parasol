@@ -1,0 +1,242 @@
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from test_server import demo_profile
+
+SETTINGS = demo_profile.SETTINGS
+STATUS = demo_profile.STATUS
+
+TYPES = {"text", "password", "checkbox", "select", "number", "range",
+         "color", "radio", "switch", "file", "textarea", "email", "tel", "url"}
+
+
+def field_keys():
+    return [(g, k) for g, fields in SETTINGS.items() for k in fields if k != "label"]
+
+
+def test_groups_and_counts():
+    assert set(SETTINGS) == {"wifi", "led", "file", "owner", "advanced", "demo"}
+    assert set(STATUS) == {"device"}
+    keys = field_keys()
+    assert len(keys) == 19
+    types = [SETTINGS[g][k][0] for g, k in keys]
+    assert set(types) == TYPES
+    assert types.count("select") == 2
+    assert types.count("number") == 2
+    assert types.count("radio") == 2
+    assert types.count("checkbox") == 2
+    assert SETTINGS["demo"]["level"][0] == "radio"
+    assert [o[0] for o in SETTINGS["demo"]["level"][2]["options"]] == [
+        "none", "info", "warning", "error"]
+    assert SETTINGS["demo"]["text"][2]["value"] == "Test message"
+    assert SETTINGS["demo"]["text"][2]["help"] == "Shown in the status row"
+    assert {k for k in STATUS["device"] if k != "label"} == {
+        "chip", "mac", "uptime", "heap", "ap_ip", "home_ip", "wifi", "rssi"}
+
+
+def test_contract_values():
+    assert "required" not in SETTINGS["wifi"]["password"][2].get("attrs", {})
+    notes = SETTINGS["file"]["notes"][2]
+    assert ".txt" in notes["accept"]
+    assert notes["max_size"] == 2048
+    assert [o[0] for o in SETTINGS["led"]["output"][2]["options"]] == ["mono", "rgb"]
+    assert SETTINGS["led"]["enabled"][2]["help"] == "Turn the LED on or off without changing its settings"
+
+
+def test_uptime_help_and_phone_pattern():
+    assert "3 seconds" in STATUS["device"]["uptime"][2]["help"]
+    phone = SETTINGS["owner"]["phone"][2]
+    assert phone["attrs"]["inputmode"] == "tel"
+    assert phone["attrs"]["pattern"] == "[0-9+()\\-]{7,20}"
+    assert phone["attrs"]["maxlength"] == 20
+
+
+def make_ctx():
+    sent = []
+
+    async def message(level, text):
+        sent.append((level, text))
+
+    async def broadcast():
+        pass
+
+    ctx = demo_profile.DemoCtx({}, {}, {}, message, broadcast, lambda v: None)
+    return ctx, sent
+
+
+@pytest.fixture(autouse=True)
+def fast_join(monkeypatch):
+    monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 0)
+    monkeypatch.setattr(demo_profile, "JOIN_DELAY", 0)
+
+
+def seeded():
+    demo = demo_profile.DemoRuntime()
+    ctx, sent = make_ctx()
+    demo.seed(ctx.nvs, ctx.applied, ctx.status)
+    return demo, ctx, sent
+
+
+def test_apply_masks_password():
+    demo, ctx, _ = seeded()
+    value, msg = demo.apply("wifi.password", "secret123", ctx)
+    assert value == "********"
+    assert msg is None
+    value, msg = demo.apply("wifi.password", "********", ctx)
+    assert value == "********"
+    value, msg = demo.apply("wifi.password", "short", ctx)
+    assert value == "********"
+    assert "8" in msg
+
+
+def test_status_rssi_drifts():
+    demo, ctx, _ = seeded()
+    values = {demo.status()["rssi"] for _ in range(4)}
+    assert len(values) > 1
+    assert all(-58 <= v <= -52 for v in values)
+
+
+def test_status_rssi_is_zero_when_not_connected():
+    demo, ctx, _ = seeded()
+    demo.wifi = "Failed: not found"
+    assert demo.status()["rssi"] == 0
+
+
+def test_status_shape_is_stable():
+    demo, ctx, _ = seeded()
+    s = demo.status()
+    assert set(s) == {"wifi", "home_ip", "rssi", "heap"}
+    assert s["heap"] == "180 KB"
+
+
+def test_apply_inactive_pin_discards():
+    demo, ctx, _ = seeded()
+    ctx.applied["led.output"] = "mono"
+    ctx.applied["led.rgb_pin"] = 4
+    value, msg = demo.apply("led.rgb_pin", 5, ctx)
+    assert value == 4
+    assert msg
+
+
+def test_save_joins_and_5g_fails():
+    async def run(ssid):
+        demo, ctx, sent = seeded()
+        await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": ssid}]}}, ctx)
+        await demo.wait_idle()
+        return ctx, sent
+
+    ctx, sent = asyncio.run(run("Home5G"))
+    assert ctx.status["device.wifi"] == "Failed: not found"
+    assert any("not found" in text for _, text in sent)
+
+    ctx, _ = asyncio.run(run("Home2G"))
+    assert ctx.status["device.wifi"] == "Connected"
+    assert ctx.status["device.home_ip"] == "192.168.1.42"
+
+    ctx, _ = asyncio.run(run(""))
+    assert ctx.status["device.wifi"] == "Idle"
+
+
+def test_demo_message_fires_on_save():
+    async def run():
+        demo, ctx, sent = seeded()
+        ctx.applied["demo.text"] = "Boom"
+        await demo.save({"demo": {"level": ["radio", "Message level", {"value": "warning"}]}}, ctx)
+        assert ("warning", "Boom") in sent
+        assert ctx.applied["demo.level"] == "warning"
+    asyncio.run(run())
+
+
+def test_demo_message_none_is_silent():
+    async def run():
+        demo, ctx, sent = seeded()
+        await demo.save({"demo": {"level": ["radio", "Message level", {"value": "none"}]}}, ctx)
+        assert sent == []
+    asyncio.run(run())
+
+
+def test_demo_change_simulates_and_resets():
+    async def run():
+        demo, ctx, sent = seeded()
+        old = ctx.applied["owner.email"]
+        ctx.applied["demo.change"] = True
+        await demo.save({"demo": {"change": ["checkbox", "Simulate server change", {"value": True}]}}, ctx)
+        assert ctx.applied["demo.change"] is False
+        assert ctx.applied["owner.email"] != old
+        assert any("server change" in text.lower() for _, text in sent)
+        await demo.reset(ctx)
+        assert ctx.applied["owner.email"] == old
+        assert ctx.applied["demo.change"] is False
+    asyncio.run(run())
+
+
+def test_upload_save_reset_note():
+    async def run():
+        demo, ctx, sent = seeded()
+        saved_note = ctx.applied["file.contents"]
+        await demo.upload_end("notes.txt", b"hello", ctx)
+        assert ctx.applied["file.contents"] == "hello"
+        assert ctx.applied["file.notes"] == "notes.txt (pending)"
+        await demo.reset(ctx)
+        assert ctx.applied["file.contents"] == saved_note
+        await demo.upload_end("notes.txt", b"hello", ctx)
+        await demo.save({"file": {"contents": ["textarea", "Contents", {"value": "hello"}]}}, ctx)
+        assert ctx.applied["file.notes"] == "notes.txt"
+        await demo.reset(ctx)
+        assert ctx.applied["file.contents"] == "hello"
+
+    asyncio.run(run())
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CHECK = (
+    "from fastapi.testclient import TestClient\n"
+    "from test_server.main import app\n"
+    "d = TestClient(app).get('/api/settings').json()\n"
+)
+
+
+def test_demo_mode_switches_the_schema():
+    env = dict(os.environ, PARASOL_DEMO="1")
+    code = CHECK + "assert 'led' in d and 'mqtt' not in d, d.keys()\n"
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_default_mode_keeps_the_schema():
+    env = {k: v for k, v in os.environ.items() if k != "PARASOL_DEMO"}
+    code = CHECK + "assert 'mqtt' in d and 'led' not in d, d.keys()\n"
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_reset_demo_endpoint_resets_runtime_and_stores():
+    env = dict(os.environ, PARASOL_DEMO="1")
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from test_server.main import app\n"
+        "with TestClient(app) as c:\n"
+        "    r = c.post('/api/settings/save', json={'owner': {'email': ['email', 'Email', {'value': 'x@y.z'}]}})\n"
+        "    assert r.status_code == 200\n"
+        "    assert c.get('/api/settings').json()['owner']['email'][2]['value'] == 'x@y.z'\n"
+        "    r = c.post('/api/test/reset-demo')\n"
+        "    assert r.status_code == 200\n"
+        "    d = c.get('/api/settings').json()\n"
+        "    assert d['owner']['email'][2]['value'] == ''\n"
+        "    assert d['demo']['level'][2]['value'] == 'none'\n"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_reset_demo_endpoint_404_without_demo():
+    env = {k: v for k, v in os.environ.items() if k != "PARASOL_DEMO"}
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from test_server.main import app\n"
+        "assert TestClient(app).post('/api/test/reset-demo').status_code == 404\n"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)

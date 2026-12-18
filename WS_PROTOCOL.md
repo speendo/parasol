@@ -172,7 +172,7 @@ not stored, carries no `i`, no `_meta`, and no ack.
 ```
 
 `level` is `"info"`, `"warning"`, or `"error"`; an unknown level renders as
-INFO. The browser prefixes `ℹ` / `⚠` / `✖`, colors WARNING amber and ERROR
+INFO. The browser prefixes `ℹ️` / `⚠️` / `✖️`, colors WARNING amber and ERROR
 red, and offers a dismiss button. The status bar is a polite live region
 (`role="status"`). The device sends ERROR messages for protocol failures:
 invalid JSON, a missing/non-numeric apply `i`, invalid `data`, and a `sync`
@@ -263,9 +263,9 @@ updates, and the outcome of its own applies:
 |---|---|---|
 | **Idle** | FV = LS = AV, no batch pending for the field | No action |
 | **Local Input** | User changed the field, batch not yet answered | Send FV with a fresh `i`; set inFlight = true |
-| **External Update** | Server pushed a value the user hasn't changed | Show notification: "Load" or "Keep" |
-| **Coincidental Sync** | Server pushed the same value the user was about to send | Silent sync, no notification |
-| **Collision** | User changed the field AND the server pushed a different value | Prompt: "Keep all local" or "Accept all server" |
+| **External Update** | Server pushed a value the user hasn't changed | Open the server-change dialog (`Field \| Yours \| Server`); Apply server writes the shown rows, Keep mine re-sends the form value for those rows |
+| **Coincidental Sync** | Server pushed the same value the user was about to send | Silent sync, no dialog |
+| **Collision** | User changed the field AND the server pushed a different value | Same live dialog; all-or-nothing Apply server / Keep mine (no per-row choice) |
 | **Ack Received** | `type:"ack"` for the batch arrived | Clear inFlight; adopt `d` (which may differ from what was sent) |
 | **Rejected** | Ack `e` names the key | Revert to AV, show the rejection, keep the field retryable |
 | **Recovering** | Batch timed out; the store's contents are unknown | Ask once with `action:"sync"`, then resend at most once if the store does not hold the sent value |

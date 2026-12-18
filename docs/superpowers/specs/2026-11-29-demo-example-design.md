@@ -158,6 +158,37 @@ Hidden networks are not offered: Arduino's `WiFi.begin()` has no hidden-SSID
 parameter on this core, and a checkbox that does nothing would violate the
 anti-goal.
 
+#### Addendum (2026-12-03): Demo message controls
+
+A sixth settings group, **Demo**, is added for manual review of the message and
+server-change paths (the historical table above is unchanged):
+
+| Section | Field | Type | Default | Effect on device |
+|---|---|---|---|---|
+| Demo | Message level | `radio` | None | `none/info/warning/error`; on Save, emit `prsl_message(level, text)` while a level other than None is selected; selecting None stops it |
+| Demo | Message text | `text` | `Test message` | Message body (shown in the footer status row) |
+| Demo | Simulate server change | `checkbox` | off | On Save, after the saved snapshot, set Owner email to a unique `changedN@example.com`, emit an info line, and push so the browser opens the server-change dialog |
+
+The selected level stays as-is after Save (the user chooses None to stop); the
+`change` checkbox is one-shot: when it was checked on Save it is reset to
+`false` before the saved snapshot, so the push includes `change: false` and the
+dialog shows that server-side reset alongside the Owner email row. Choosing
+Apply server unchecks it; the next Save is clean unless the user checks it
+again. Reset restores the old Owner email and keeps `change: false` because
+the simulated change happens after the saved snapshot. Because that simulated
+change is not in the snapshot, the demo remains dirty after Save so Save stays
+available for another check/save (`changed2@example.com`, …); Reset clears the
+dirty state after restoring the snapshot. The LED Enabled help is `Turn the
+LED on or off without changing its settings`. The 0.11 firmware plan must
+register the same fields and emit `prsl_message()` from `loop()`.
+
+Schema papercuts fixed in the same preview: Uptime help is
+`Refreshed every 3 seconds`; Phone gets
+`pattern="[0-9+()\-]{7,20}"`, `inputmode="tel"`, `maxlength="20"`, and
+placeholder `+1 555 0100`; mocked RSSI drifts within `-58..-52` per status
+tick while Connected and stays `0` when Idle or Failed. The demo upload
+message is `notes.txt uploaded — Save to keep`.
+
 ### Boot
 
 1. Load NVS values into the store via `on_get` callbacks.
@@ -339,6 +370,15 @@ Residual, documented in the README:
 
 ## Client fixes (app.js)
 
+> **Superseded UI (2026-12-17):** the server-change prompt, Load/Keep copy,
+> conflict prompt, top banner, and `#status-bar` described below are replaced
+> by the footer status row, server-change dialog
+> (`Field | Yours | Server`, Apply server / Keep mine), and same-tab upload
+> suppression in `2026-12-17-message-row-and-change-dialog-design.md`. The
+> Save gate, stale-connection clear, range readout refresh, and reboot
+> reconnect fixes remain. The deferred `ownUpload` option is now active. The
+> historical body below is unchanged.
+
 Two headline moments — the Wi-Fi join and the file upload — would look broken
 because of client behavior, not firmware. Four small fixes are in scope, each
 with a test and a gzip measurement.
@@ -512,10 +552,10 @@ serves, so the showcase cannot show a different UI.
   every apply, and it never logs the password. DevTools becomes the showcase's
   serial monitor; the banner says so. The real firmware never sends its serial
   log to a browser.
-- `scripts/build_showcase.py` renders the `index.html` placeholders, copies
-  `app.min.js`, `pico.jade.min.css`, logo and favicon, inlines the schema,
-  injects `<script src="mock.js">`, adds a simulated-device banner, and writes
-  `_site/`.
+- `scripts/build_showcase.py` renders the `index.html` placeholders (including
+  `{{COLOR_CSS}}` from `parasol_config.json`), copies `app.min.js`,
+  `pico.jade.min.css`, logo and favicon, inlines the schema, injects
+  `<script src="mock.js">`, adds a simulated-device banner, and writes `_site/`.
 - Nothing calls the network. If a request slips through, the showcase test
   fails on the failed request.
 

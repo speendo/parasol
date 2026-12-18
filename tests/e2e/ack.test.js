@@ -19,7 +19,7 @@ test.describe('ack correlation', () => {
     await page.fill('[name="gpio.transform"]', '5')
     await page.locator('[name="gpio.transform"]').blur()
     await expect(page.locator('[name="gpio.transform"]')).toHaveValue('10')
-    await expect(page.locator('#server-changed')).toBeHidden()
+    await expect(page.locator('#server-dialog')).toBeHidden()
   })
 
   test('a rejection reverts and leaves the field retryable', async ({ page }) => {
@@ -27,11 +27,13 @@ test.describe('ack correlation', () => {
     await page.fill('[name="gpio.reject"]', 'nope')
     await page.locator('[name="gpio.reject"]').blur()
     await expect(page.locator('[name="gpio.reject"]')).toHaveValue('none')
-    await expect(page.locator('#status-bar')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-text')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
     await page.fill('[name="gpio.reject"]', 'again')
     await page.locator('[name="gpio.reject"]').blur()
     await expect(page.locator('[name="gpio.reject"]')).toHaveValue('none')
-    await expect(page.locator('#status-bar')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-text')).toContainText('Rejected: Reject')
+    await expect(page.locator('#status-row')).toHaveAttribute('data-level', 'error')
   })
 
   test('the page stays responsive after a transform', async ({ page }) => {

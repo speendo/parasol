@@ -10,8 +10,28 @@ import argparse
 import gzip
 import json
 import os
+import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+COLOR_KEY_RE = re.compile(r"^--[a-z][a-z0-9-]*$")
+
+def render_color_css(colors):
+    if colors is None:
+        return ""
+    if not isinstance(colors, dict):
+        raise ValueError("colors must be an object")
+    if not colors:
+        return ""
+    parts = []
+    for key, value in colors.items():
+        if not isinstance(key, str) or not COLOR_KEY_RE.fullmatch(key):
+            raise ValueError("invalid color variable name: %r" % (key,))
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("invalid value for %s" % key)
+        if any(c in ";{}<>\n\r" or ord(c) < 32 or 0x7f <= ord(c) <= 0x9f for c in value):
+            raise ValueError("invalid value for %s" % key)
+        parts.append(key + ":" + value.strip())
+    return ":root{" + ";".join(parts) + "}"
 
 def config_values(path):
     cfg = {}
@@ -26,6 +46,7 @@ def config_values(path):
         "favicon": cfg.get("favicon", "/favicon.ico"),
         "always_show_save": "1" if cfg.get("always_show_save") else "0",
         "ack_timeout_ms": str(cfg.get("ack_timeout_ms", 5000)),
+        "color_css": render_color_css(cfg.get("colors")),
     }
 
 def load(assets_src, name):
@@ -49,7 +70,8 @@ def main(assets_src, config, out_dir):
                        ("{{LOGO}}", vals["logo"]),
                        ("{{FAVICON}}", vals["favicon"]),
                        ("{{ALWAYS_SHOW_SAVE}}", vals["always_show_save"]),
-                       ("{{ACK_TIMEOUT_MS}}", vals["ack_timeout_ms"])):
+                       ("{{ACK_TIMEOUT_MS}}", vals["ack_timeout_ms"]),
+                       ("{{COLOR_CSS}}", vals["color_css"])):
         html = html.replace(key, value)
     pieces = [
         ("index_html_gz", "text/html", gzip_bytes(html.encode("utf-8"))),

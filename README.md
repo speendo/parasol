@@ -6,7 +6,7 @@ handles dirty tracking, syncs changes via WebSocket, and streams file uploads
 
 ## Requirements
 
-- Modern browser (Chrome, Firefox, Safari, Edge)
+- Modern browser with `light-dark()` and CSS nesting support (recent Chrome, Firefox, Safari, Edge)
 - ESP32 running PARASOL firmware, **or** the Python test server for development
 
 ## Quick Start (Browser-side development)
@@ -52,11 +52,18 @@ lib_deps = https://github.com/speendo/parasol.git#v0.9.0
 > **Assets:** default `prsl_assets.h`/`prsl_assets.c` (gzip of the minified UI,
 > config-injected) are committed under `src/` and auto-compiled by PlatformIO
 > and Arduino — default users need zero generation. To customize
-> (`title`/`logo`/`favicon`/`always_show_save`/`ack_timeout_ms`), edit `parasol_config.json`
+> (`title`/`logo`/`favicon`/`always_show_save`/`ack_timeout_ms`/`colors`), edit `parasol_config.json`
 > and `index.html`, then run `python3 scripts/generate_assets.py` (or wire it
 > as `extra_scripts = pre:scripts/generate_assets.py`) so the committed copy
 > stays in sync. ESP-IDF generates into the build dir via CMake, which invokes
 > the same `scripts/generate_assets.py` — every path emits identical bytes.
+>
+> **Colors:** `colors` in `parasol_config.json` maps CSS custom properties to
+> values and is injected into the page at build time. The default config keeps
+> the Jade palette. Any Blades CSS variable can be overridden, including
+> `--prsl-warning-color` and `--prsl-danger-color`; see the
+> [Blades CSS variable reference](https://blades.dev/css/variables/).
+> Regenerate assets after editing.
 >
 > **Dependencies:** list only ESPAsyncWebServer (the actively maintained `esp32async` fork — me-no-dev's original is archived) in `lib_deps`. Do **not** list cJSON — it ships inside the Arduino-ESP32 core (ESP-IDF's `json` component; ESP-IDF CMake users get it via `REQUIRES cJSON`). A separately-installed cJSON package is both unnecessary and harmful: `DaveGamble/cJSON` is not on the PlatformIO registry (unresolvable), and republished copies bundle their own `test.c`/`fuzzing` `main()`s that break the final link. Do **not** list `AsyncTCP` explicitly — the fork resolves its transport transitively. If you pull the superseded `me-no-dev/ESPAsyncWebServer@^3.6` tree (which drags in RP2040 ports), add `lib_ignore = AsyncTCP_RP2040W` to keep the RP2040 transport out of an ESP32 build.
 
@@ -73,7 +80,7 @@ lib_deps = https://github.com/speendo/parasol.git#v0.9.0
 
 ## Troubleshooting
 
-- **Asset generation:** default `prsl_assets.h`/`prsl_assets.c` (gzip of the minified UI, config-injected) are committed under `src/` and auto-compiled by PlatformIO and Arduino — default users need zero generation. To customize (`title`/`logo`/`favicon`/`always_show_save`/`ack_timeout_ms`), edit `parasol_config.json` and `index.html`, then run `python3 scripts/generate_assets.py` (or wire it as `extra_scripts = pre:scripts/generate_assets.py`) so the committed copy stays in sync. Stale assets silently serve the wrong UI.
+- **Asset generation:** default `prsl_assets.h`/`prsl_assets.c` (gzip of the minified UI, config-injected) are committed under `src/` and auto-compiled by PlatformIO and Arduino — default users need zero generation. To customize (`title`/`logo`/`favicon`/`always_show_save`/`ack_timeout_ms`/`colors`), edit `parasol_config.json` and `index.html`, then run `python3 scripts/generate_assets.py` (or wire it as `extra_scripts = pre:scripts/generate_assets.py`) so the committed copy stays in sync. Stale assets silently serve the wrong UI.
 - **C++ compound literals:** option structs must be `static const prsl_field_opts_t` objects. C99 compound literals passed inline at file scope are not safely initialised and are rejected by some toolchains.
 - **`prsl_get` returns `NULL`:** it only reads fields stored as strings. Numeric/boolean fields need the typed getters `prsl_get_int` / `prsl_get_float` / `prsl_get_bool`.
 - **Dirty flag:** if firmware never calls `prsl_set_dirty(true)`, the Save button never shows and a Save click is a silent no-op. Call `prsl_set_dirty(true)` inside `on_set` (or wherever external state changes).
