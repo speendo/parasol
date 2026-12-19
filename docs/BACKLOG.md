@@ -6,7 +6,7 @@ outstanding. Add items here instead of leaving them buried in prose.
 
 Legend: `[ ]` open · `[~]` in progress · `[x]` done · `[-]` dropped/superseded
 
-Last updated: 2026-11-30
+Last updated: 2026-12-19
 
 ## 0.10 scope
 
@@ -100,6 +100,19 @@ These are not code branches. They run after the code is feature-complete.
 
 Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
 
+- [x] **Demo preview and client work.** Blades CSS/colors, footer status row,
+  server-change dialog, same-tab upload suppression, Demo message/server-change
+  controls, and preview schema fixes are merged.
+- [x] **Demo firmware and drift guard.** `examples/demo` implements the frozen
+  schema (19 settings fields in 6 groups + 8 Device status fields), NVS/LittleFS,
+  Wi-Fi retry/masking, mono/RGB LED, serial console, and the Demo contract;
+  `scripts/check_demo_schema.py` compares its registrations to
+  `test_server/demo_schema.json` in CI, which also builds the example.
+  README: `examples/demo/README.md`.
+- [ ] **Demo hardware verification.** Run the manual 0.11 gate in
+  `docs/release/0.11-hardware.md` on a classic ESP32 and record results.
+- [ ] **Static showcase.** Build `showcase/mock.js`, `scripts/build_showcase.py`,
+  the Pages workflow, and the showcase Playwright test from the shared schema.
 - [ ] **Stability promise.** Freeze the public API and wire format; document
   semver and the deprecation policy.
 - [ ] **Distribution.** Publish to the PlatformIO Registry (`pio pkg pack`,
