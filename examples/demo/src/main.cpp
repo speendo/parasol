@@ -464,8 +464,13 @@ static void register_fields(void) {
  *  Called at init and on Reset to load persisted values into the store.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Parasol calls these once at init and again on Reset. The password getter
- * returns only the mask; /notes.txt contents are already in g_saved_note. */
+/* Parasol calls these getters (on_get callbacks) once at init and again on
+ * Reset to load persisted values into its store. Most of them call
+ * nvs_get_or(), which is OUR local helper — not an ESP-IDF or Parasol API —
+ * defined in "DEMO INTERNALS — STORAGE AND SMALL HELPERS" below. It wraps
+ * nvs_read() and falls back to the supplied default when a key is missing.
+ * The password getter returns only the mask; /notes.txt contents are already
+ * in g_saved_note. */
 static const char *get_ssid(void) { return nvs_get_or("ssid", ""); }
 static const char *get_password(void) { return g_pass_set ? PASSWORD_MASK : ""; }
 static const char *get_output(void) { return nvs_get_or("output", "mono"); }
