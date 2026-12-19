@@ -232,6 +232,12 @@ static esp_err_t on_notes_upload(prsl_upload_t *u);
  *  Groups first, then fields. Reading this gives the map of the whole demo:
  *  every field, its label/help/attrs, and the callbacks that handle it.
  *
+ *  The fields, labels, help text, options, and attrs below are specific to
+ *  this demo — they are not mandated by Parasol. What Parasol requires is the
+ *  registration sequence: prsl_add_group() before fields in that group, and
+ *  all groups/fields registered before prsl_init(). The option structs must
+ *  live long enough for registration (static const here).
+ *
  *  Parasol's registration functions take a pointer to an options struct, so
  *  each field's options sit immediately above its registration call. They are
  *  `static const` to live for the whole program. platformio.ini selects
@@ -458,10 +464,22 @@ static void register_fields(void) {
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Parasol calls these getters (on_get callbacks) once at init and again on
- * Reset to load persisted values into its store. Most of them call
- * nvs_get_or(), which is OUR local helper — not an ESP-IDF or Parasol API —
- * defined in "DEMO INTERNALS — STORAGE AND SMALL HELPERS" below. It wraps
- * nvs_read() and falls back to the supplied default when a key is missing.
+ * Reset to load persisted values into its store.
+ *
+ * THIS IMPLEMENTATION IS DEMO-SPECIFIC: reading from NVS/LittleFS, choosing
+ * defaults, masking the password, and loading the sample note are choices made
+ * by this project — Parasol does not require NVS or any particular storage.
+ * To be compatible with Parasol, a getter must match prsl_get_cb_t:
+ *
+ *     const char *get_whatever(void);
+ *
+ * No arguments; return the persisted value as a string, or NULL for "empty"
+ * (type-dependent default). Parasol copies the returned string immediately, so
+ * it may point to a reusable buffer or static data.
+ *
+ * Most getters below call nvs_get_or(), which is OUR local helper — not an
+ * ESP-IDF or Parasol API — defined in "DEMO INTERNALS — STORAGE AND SMALL
+ * HELPERS" below. It wraps nvs_read() and falls back to a supplied default.
  * The password getter returns only the mask; /notes.txt contents are already
  * in g_saved_note. */
 static const char *get_ssid(void) { return nvs_get_or("ssid", ""); }
@@ -501,10 +519,24 @@ static void reload_store_from_nvs(void) {
  *  PARASOL PART 3 — FIELD SETTERS (on_set)
  *  Called when the browser applies a field change (on blur/change, or Save).
  *
- *  prsl_set_*, prsl_set_dirty, prsl_message, and prsl_get are Parasol APIs. The
- *  helpers called here are OURS, defined in "DEMO INTERNALS" below:
- *  set_*_changed() (dirty only on real changes), valid_pin() (GPIO safety),
- *  led_apply() (live LED update), log_line(), and parse_log_level().
+ * THIS IMPLEMENTATION IS DEMO-SPECIFIC: validating pins, rejecting short
+ * Wi-Fi passwords, capturing the real secret, updating the LED live, etc. are
+ * rules owned by this project, not by Parasol. To be compatible with Parasol,
+ * an on_set callback must match prsl_set_cb_t:
+ *
+ *     esp_err_t on_set(const char *group_id, const char *key,
+ *                      const prsl_val_t *value);
+ *
+ * Inspect value->kind (STRING/NUMBER/BOOL/NULL) and value->u.*; the pointer is
+ * valid only during the call. Accept by writing the value back with
+ * prsl_set_val()/prsl_set_*() (optionally transformed) and mark dirty with
+ * prsl_set_dirty(true); discard by writing nothing; or return anything other
+ * than ESP_OK to reject the field/batch.
+ *
+ * prsl_set_*, prsl_set_dirty, prsl_message, and prsl_get are Parasol APIs. The
+ * helpers called here are OURS, defined in "DEMO INTERNALS" below:
+ * set_*_changed() (dirty only on real changes), valid_pin() (GPIO safety),
+ * led_apply() (live LED update), log_line(), and parse_log_level().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Wi-Fi fields: SSID, password, auto-join. */
@@ -737,10 +769,22 @@ static esp_err_t on_misc_set(const char *group_id, const char *key,
  *  PARASOL PART 4 — FILE UPLOAD CALLBACK (on_upload)
  *  Uploads stay in RAM; Save writes /notes.txt to LittleFS.
  *
- *  on_notes_upload() is the Parasol upload callback; prsl_set_*, prsl_push,
- *  and prsl_message are Parasol APIs. ends_with_txt() is our local helper just
- *  below. write_note_to_fs() (called later by on_save) is a local LittleFS
- *  helper in "DEMO INTERNALS — STORAGE AND SMALL HELPERS" below.
+ * THIS IMPLEMENTATION IS DEMO-SPECIFIC: accepting only .txt up to 2 KB,
+ * buffering in RAM until Save, and writing /notes.txt are choices of this
+ * project, not Parasol requirements. To be compatible with Parasol, an upload
+ * callback must match prsl_upload_cb_t:
+ *
+ *     esp_err_t on_upload(prsl_upload_t *u);
+ *
+ * Switch on u->event: META (validate metadata before bytes), CHUNK (consume
+ * u->data/u->len during the call), END (commit), or ABORT (cleanup, exactly
+ * once). Return ESP_OK on success or an error to reject (write a reason into
+ * u->err/u->status where useful).
+ *
+ * on_notes_upload() is the Parasol upload callback; prsl_set_*, prsl_push,
+ * and prsl_message are Parasol APIs. ends_with_txt() is our local helper just
+ * below. write_note_to_fs() (called later by on_save) is a local LittleFS
+ * helper in "DEMO INTERNALS — STORAGE AND SMALL HELPERS" below.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 static bool ends_with_txt(const char *name) {
@@ -810,10 +854,23 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
 /* ═══════════════════════════════════════════════════════════════════════════
  *  PARASOL PART 5 — SAVE / RESET / REBOOT CALLBACKS
  *
- *  prsl_get, prsl_set_*, and prsl_message are Parasol APIs. The helpers they call
- *  are OURS, defined in "DEMO INTERNALS" below: nvs_save_all(), write_note_to_fs(),
- *  load_saved_wifi(), load_note_from_fs(), reload_store_from_nvs(), cancel_join(),
- *  schedule_join(), wifi_status(), and led_apply().
+ * THIS IMPLEMENTATION IS DEMO-SPECIFIC: what to persist (NVS/LittleFS), the
+ * Wi-Fi join scheduling, the Demo message/server-change simulation, and the
+ * delayed restart policy belong to this project, not Parasol. The callback
+ * heads expected by Parasol are:
+ *
+ *     esp_err_t on_save(void);    // persist current values; ESP_OK clears dirty
+ *     esp_err_t on_reset(void);   // reload persisted values into the store
+ *     esp_err_t on_reboot(void);  // pre-reboot work; returning lets HTTP reply
+ *
+ * Pass these pointers to prsl_init(&server, on_save, on_reset, on_reboot)
+ * (NULL hides Reset/Reboot). Callbacks run inside request tasks: return
+ * ESP_OK or an error, and keep them quick.
+ *
+ * prsl_get, prsl_set_*, and prsl_message are Parasol APIs. The helpers they call
+ * are OURS, defined in "DEMO INTERNALS" below: nvs_save_all(), write_note_to_fs(),
+ * load_saved_wifi(), load_note_from_fs(), reload_store_from_nvs(), cancel_join(),
+ * schedule_join(), wifi_status(), and led_apply().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Save is the persistence transaction:
@@ -1491,9 +1548,13 @@ static void wifi_loop(void) {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — STATUS ROWS
- *  update_status_fields() and init_status_fields() are our local helpers. They
- *  write values into Parasol's store with prsl_set_str/prsl_set_int; loop()
- *  broadcasts them with prsl_broadcast_status().
+ *  These source values (chip/MAC/uptime/heap/IPs/Wi-Fi/RSSI) are specific to
+ *  this demo, not Parasol requirements. To make fields status rows in Parasol,
+ *  set .is_status = true in prsl_field_opts_t and write values with
+ *  prsl_set_str()/prsl_set_int() followed by prsl_broadcast_status().
+ *
+ *  update_status_fields() and init_status_fields() are our local helpers.
+ *  loop() is what broadcasts the refreshed status rows.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Local helper: refresh the changing Device rows through Parasol's store:
