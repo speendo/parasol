@@ -242,6 +242,8 @@ static void register_fields(void) {
     prsl_add_group("device", "Device");
 
     /* ── Wi-Fi ───────────────────────────────────────────────────────────── */
+
+    /* SSID */
     static const prsl_field_opts_t ssid_opts = {
         .on_get = get_ssid,
         .on_set = on_wifi_set,
@@ -249,6 +251,8 @@ static void register_fields(void) {
         .attrs  = "{'maxlength':32,'placeholder':'MyNetwork'}",
     };
     prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
+
+    /* Password */
     static const prsl_field_opts_t password_opts = {
         .on_get = get_password,
         .on_set = on_wifi_set,
@@ -256,6 +260,8 @@ static void register_fields(void) {
         .attrs  = "{'maxlength':64}",
     };
     prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
+
+    /* Auto-join on boot */
     static const prsl_field_opts_t auto_join_opts = {
         .on_set = on_wifi_set,
         .help   = "Join the saved network at boot",
@@ -263,6 +269,8 @@ static void register_fields(void) {
     prsl_add_field(PRSL_CHECKBOX, "wifi", "auto_join", "Auto-join on boot", &auto_join_opts);
 
     /* ── LED ─────────────────────────────────────────────────────────────── */
+
+    /* Output */
     static const char *output_opts[][2] = {{"mono", "Mono"}, {"rgb", "RGB"}};
     static const prsl_field_opts_t output_f_opts = {
         .on_get = get_output,
@@ -270,36 +278,48 @@ static void register_fields(void) {
         .help   = "Mono PWM or an RGB (WS2812) pixel",
     };
     prsl_add_field_opts(PRSL_SELECT, "led", "output", "Output", output_opts, 2, &output_f_opts);
+
+    /* Mono pin */
     static const prsl_field_opts_t mono_pin_opts = {
         .on_set = on_led_set,
         .help   = "PWM pin when Output is Mono",
         .attrs  = "{'min':0,'max':33,'step':1}",
     };
     prsl_add_field(PRSL_NUMBER, "led", "mono_pin", "Mono pin", &mono_pin_opts);
+
+    /* RGB pin */
     static const prsl_field_opts_t rgb_pin_opts = {
         .on_set = on_led_set,
         .help   = "WS2812 data pin when Output is RGB",
         .attrs  = "{'min':0,'max':33,'step':1}",
     };
     prsl_add_field(PRSL_NUMBER, "led", "rgb_pin", "RGB pin", &rgb_pin_opts);
+
+    /* Brightness */
     static const prsl_field_opts_t brightness_opts = {
         .on_set = on_led_set,
         .help   = "PWM duty, or the RGB scale",
         .attrs  = "{'min':0,'max':255,'step':1}",
     };
     prsl_add_field(PRSL_RANGE, "led", "brightness", "Brightness", &brightness_opts);
+
+    /* Color */
     static const prsl_field_opts_t color_opts = {
         .on_get = get_color,
         .on_set = on_led_set,
         .help   = "RGB output only",
     };
     prsl_add_field(PRSL_COLOR, "led", "color", "Color", &color_opts);
+
+    /* Mode */
     static const char *mode_opts[][2] = {{"solid", "Solid"}, {"blink", "Blink"}};
     static const prsl_field_opts_t mode_f_opts = {
         .on_get = get_mode,
         .on_set = on_led_set,
     };
     prsl_add_field_opts(PRSL_RADIO, "led", "mode", "Mode", mode_opts, 2, &mode_f_opts);
+
+    /* Enabled */
     static const prsl_field_opts_t enabled_opts = {
         .on_set = on_led_set,
         .help   = "Turn the LED on or off without changing its settings",
@@ -307,6 +327,8 @@ static void register_fields(void) {
     prsl_add_field(PRSL_SWITCH, "led", "enabled", "Enabled", &enabled_opts);
 
     /* ── File ────────────────────────────────────────────────────────────── */
+
+    /* Notes (upload label) */
     static const prsl_file_opts_t notes_opts = {
         .on_get          = get_notes_label,
         .on_upload       = on_notes_upload,
@@ -316,6 +338,8 @@ static void register_fields(void) {
         .help            = "Text file, up to 2 KB",
     };
     prsl_add_file_field("file", "notes", "Notes", &notes_opts);
+
+    /* Contents */
     static const prsl_field_opts_t contents_opts = {
         .on_get = get_contents,
         .on_set = on_misc_set,
@@ -325,12 +349,16 @@ static void register_fields(void) {
     prsl_add_field(PRSL_TEXTAREA, "file", "contents", "Contents", &contents_opts);
 
     /* ── Owner ───────────────────────────────────────────────────────────── */
+
+    /* Email */
     static const prsl_field_opts_t email_opts = {
         .on_get = get_email,
         .on_set = on_misc_set,
         .help   = "Optional; echoed by status",
     };
     prsl_add_field(PRSL_EMAIL, "owner", "email", "Email", &email_opts);
+
+    /* Phone */
     static const prsl_field_opts_t phone_opts = {
         .on_get = get_phone,
         .on_set = on_misc_set,
@@ -340,6 +368,8 @@ static void register_fields(void) {
     prsl_add_field(PRSL_TEL, "owner", "phone", "Phone", &phone_opts);
 
     /* ── Advanced ────────────────────────────────────────────────────────── */
+
+    /* Log level */
     static const char *log_opts[][2] = {{"error", "Error"}, {"warn", "Warn"}, {"info", "Info"}, {"debug", "Debug"}};
     static const prsl_field_opts_t log_level_opts = {
         .on_get = get_log_level_s,
@@ -347,6 +377,8 @@ static void register_fields(void) {
         .help   = "Gates chatter",
     };
     prsl_add_field_opts(PRSL_SELECT, "advanced", "log_level", "Log level", log_opts, 4, &log_level_opts);
+
+    /* Manifest URL */
     static const prsl_field_opts_t manifest_opts = {
         .on_get = get_manifest,
         .on_set = on_misc_set,
@@ -355,6 +387,8 @@ static void register_fields(void) {
     prsl_add_field(PRSL_URL, "advanced", "manifest_url", "Manifest URL", &manifest_opts);
 
     /* ── Demo ────────────────────────────────────────────────────────────── */
+
+    /* Message level */
     static const char *demo_level_opts[][2] = {{"none", "None"}, {"info", "Info"}, {"warning", "Warning"}, {"error", "Error"}};
     static const prsl_field_opts_t demo_level_f_opts = {
         .on_get = get_level,
@@ -362,12 +396,16 @@ static void register_fields(void) {
         .help   = "Send this message on Save; choose None to stop",
     };
     prsl_add_field_opts(PRSL_RADIO, "demo", "level", "Message level", demo_level_opts, 4, &demo_level_f_opts);
+
+    /* Message text */
     static const prsl_field_opts_t demo_text_opts = {
         .on_get = get_text,
         .on_set = on_misc_set,
         .help   = "Shown in the status row",
     };
     prsl_add_field(PRSL_TEXT, "demo", "text", "Message text", &demo_text_opts);
+
+    /* Simulate server change */
     static const prsl_field_opts_t demo_change_opts = {
         .on_set = on_misc_set,
         .help   = "On Save, changes Owner email once and resets this checkbox",
@@ -375,18 +413,34 @@ static void register_fields(void) {
     prsl_add_field(PRSL_CHECKBOX, "demo", "change", "Simulate server change", &demo_change_opts);
 
     /* ── Device status ───────────────────────────────────────────────────── */
+
+    /* Chip */
     static const prsl_field_opts_t status_opts = {.is_status = true};
     prsl_add_field(PRSL_TEXT, "device", "chip", "Chip", &status_opts);
+
+    /* MAC */
     prsl_add_field(PRSL_TEXT, "device", "mac", "MAC", &status_opts);
+
+    /* Uptime */
     static const prsl_field_opts_t uptime_opts = {
         .is_status = true,
         .help      = "Refreshed every 3 seconds",
     };
     prsl_add_field(PRSL_TEXT, "device", "uptime", "Uptime", &uptime_opts);
+
+    /* Free heap */
     prsl_add_field(PRSL_TEXT, "device", "heap", "Free heap", &status_opts);
+
+    /* AP IP */
     prsl_add_field(PRSL_TEXT, "device", "ap_ip", "AP IP", &status_opts);
+
+    /* Home IP */
     prsl_add_field(PRSL_TEXT, "device", "home_ip", "Home IP", &status_opts);
+
+    /* Wi-Fi */
     prsl_add_field(PRSL_TEXT, "device", "wifi", "Wi-Fi", &status_opts);
+
+    /* RSSI */
     prsl_add_field(PRSL_NUMBER, "device", "rssi", "RSSI", &status_opts);
 }
 
