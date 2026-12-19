@@ -62,15 +62,15 @@
 - `compare(schema: dict, registrations: dict) -> list[str]` returns human-readable mismatch strings (empty = pass).
 - `main(argv=None) -> int`; CLI exits 0 prints `OK: demo schema matches <n> groups, <m> fields`, exit 1 prints each mismatch.
 
-- [ ] **Step 1: Write failing tests** in `test_server/test_demo_schema.py`:
+- [x] **Step 1: Write failing tests** in `test_server/test_demo_schema.py`:
   - `test_drift_guard_rejects_missing_and_wrong_field()` parses a tiny source string with one group/field, compare against a schema with a missing/different type/label and assert messages mention group/field/type/label.
   - `test_drift_guard_parses_all_call_forms_and_string_escapes()` covers `prsl_add_field_opts`, `prsl_add_file_field`, labels with spaces/punctuation, and comments after call.
   - `test_drift_guard_rejects_malformed_call()` covers a non-literal group/field/type or unknown `PRSL_*`.
   - Add `test_demo_schema_matches_firmware_calls()` (runs `parse_registrations(Path("examples/demo/src/main.cpp").read_text())`, loads `demo_schema.json`, asserts `compare(...) == []`) **only after Task 2 creates `main.cpp`**, or mark it `xfail`/skip until then. Do not commit a failing test suite in Task 1.
-- [ ] **Step 2: Run `pytest test_server/test_demo_schema.py -q`** — expect failure (module missing).
-- [ ] **Step 3: Implement `scripts/check_demo_schema.py`** with line-based regex `^\s*prsl_add_(group|field|field_opts|file_field)\s*\((.*)\)\s*;\s*(?://.*)?$`, top-level comma splitting respecting quotes/parens, C string unescaping for `\"`, `\\`, `\n`, mapping all 14 `PRSL_*` enums to wire type strings, duplicate detection, group label comparison, and combined settings+status field comparison.
-- [ ] **Step 4: Run synthetic tests** — they pass; the real-firmware parity test is either absent until Task 2 or explicitly skipped/xfailed, never silently failing. Commit the guard + synthetic tests only when this suite is green.
-- [ ] **Step 5: Commit** `feat: add demo schema drift guard` (or, if executing inline, combine with Task 2 commit after the real parity test passes).
+- [x] **Step 2: Run `pytest test_server/test_demo_schema.py -q`** — expect failure (module missing).
+- [x] **Step 3: Implement `scripts/check_demo_schema.py`** with line-based regex `^\s*prsl_add_(group|field|field_opts|file_field)\s*\((.*)\)\s*;\s*(?://.*)?$`, top-level comma splitting respecting quotes/parens, C string unescaping for `\"`, `\\`, `\n`, mapping all 14 `PRSL_*` enums to wire type strings, duplicate detection, group label comparison, and combined settings+status field comparison.
+- [x] **Step 4: Run synthetic tests** — they pass; the real-firmware parity test is either absent until Task 2 or explicitly skipped/xfailed, never silently failing. Commit the guard + synthetic tests only when this suite is green.
+- [x] **Step 5: Commit** `feat: add demo schema drift guard` (or, if executing inline, combine with Task 2 commit after the real parity test passes).
 
 ### Task 2: Demo firmware and standalone project
 
@@ -86,24 +86,24 @@
 - Demo contract: on Save reset `demo.change` false before snapshot/persist and clear any pending deferred dirty push; emit selected `prsl_message(level,text)` while level != none; if change was checked, after snapshot set `owner.email` to `changedN@example.com`, emit info `Simulated a server change to Owner email`, and schedule a deferred loop `prsl_set_dirty(true); prsl_push();` after ~250 ms so Save stays available after the HTTP response; verify the timing on hardware and adjust delay if needed; Reset restores NVS snapshot (old email, unchecked box, note, settings) and cancels pending join.
 - Serial `stop`: from main loop print reply, call `prsl_stop()`, schedule `esp_restart()` after 2 s, no library calls after stop.
 
-- [ ] **Step 1: Confirm guard fails** `python3 scripts/check_demo_schema.py` (no main.cpp) — expect exit 1.
-- [ ] **Step 2: Create `platformio.ini`** (`platform = espressif32@7.1.2`, `board = esp32dev`, `framework = arduino`, `monitor_speed = 115200`, `lib_deps = esp32async/ESPAsyncWebServer@^3.12.0`, `esp32async/AsyncTCP@^3.5.0`, `symlink://../..`, comment release tarball alternative). Also add `examples/demo/.gitignore` containing `.pio/`.
-- [ ] **Step 3: Implement `main.cpp`** with all behaviors above, keeping registrations one-per-line and source near 500 lines; comments explain masking, inactive-pin discard, undo reset, transactional Save/snapshot, upload buffer/ABORT, deferred dirty push. Current WIP is ~728 lines: trim before adding behavior or record the deviation.
-- [ ] **Step 4: Verify**:
+- [x] **Step 1: Confirm guard fails** `python3 scripts/check_demo_schema.py` (no main.cpp) — expect exit 1.
+- [x] **Step 2: Create `platformio.ini`** (`platform = espressif32@7.1.2`, `board = esp32dev`, `framework = arduino`, `monitor_speed = 115200`, `lib_deps = esp32async/ESPAsyncWebServer@^3.12.0`, `esp32async/AsyncTCP@^3.5.0`, `symlink://../..`, comment release tarball alternative). Also add `examples/demo/.gitignore` containing `.pio/`.
+- [x] **Step 3: Implement `main.cpp`** with all behaviors above, keeping registrations one-per-line and source near 500 lines; comments explain masking, inactive-pin discard, undo reset, transactional Save/snapshot, upload buffer/ABORT, deferred dirty push. Current WIP is ~728 lines: trim before adding behavior or record the deviation.
+- [x] **Step 4: Verify**:
   - `python3 scripts/check_demo_schema.py` → OK (7 groups / 27 fields).
   - `pytest test_server/test_demo_schema.py -q` → PASS (including real parity test).
   - `pio run -d examples/demo` → builds ESP32 firmware.
   - `wc -l examples/demo/src/main.cpp` → around 500, trim duplication if >600.
-- [ ] **Step 5: Commit** `feat: add standalone demo firmware example` (or firmware + drift guard/tests together if executed inline).
+- [x] **Step 5: Commit** `feat: add standalone demo firmware example` (or firmware + drift guard/tests together if executed inline).
 
 ### Task 3: CI build and drift guard
 
 **Files:**
 - Modify: `.github/workflows/ci.yml`
 
-- [ ] **Step 1:** Add a Python drift-guard step to `build-and-test` after checkout/venv (stdlib only): `python3 scripts/check_demo_schema.py`.
-- [ ] **Step 2:** In `pio-smoke` job, after `pio run -d tests/pio_smoke`, add `pio run -d examples/demo` (same toolchain/cache).
-- [ ] **Step 3:** Validate workflow diff (YAML structure) and commit `ci: build demo firmware and guard its schema`.
+- [x] **Step 1:** Add a Python drift-guard step to `build-and-test` after checkout/venv (stdlib only): `python3 scripts/check_demo_schema.py`.
+- [x] **Step 2:** In `pio-smoke` job, after `pio run -d tests/pio_smoke`, add `pio run -d examples/demo` (same toolchain/cache).
+- [x] **Step 3:** Validate workflow diff (YAML structure) and commit `ci: build demo firmware and guard its schema`.
 
 ### Task 4: Documentation and manual hardware gate
 
@@ -113,20 +113,20 @@
 - Modify: `docs/BACKLOG.md`
 - Modify: `CHANGELOG.md` (Unreleased only)
 
-- [ ] **Step 1:** Write `examples/demo/README.md` in the spec order: what it is + showcase link, what you need (mono default works on bare devkit; WS2812 optional), before you flash (unauthenticated HTTP, WPA2 AP passphrase on serial/NVS, erase regenerates, plaintext NVS/notes), flash/connect commands and `ap`, first-run walkthrough in order Device → LED → File → Wi-Fi (optional) → Serial → Reset/Reboot with observable results and current dialog terms (same-tab upload applies silently; another tab gets dialog with Apply server/Keep mine), what Save means, checkbox verification list, adapting section (API_REFERENCE link; callbacks; rejections show only `Rejected: <label>`; safe pins; `prsl_stop` only main loop; file commit policy), troubleshooting, security (trusted LAN, reverse proxy/TLS caveat, `examples/secure`, plaintext/NVS residual risks).
-- [ ] **Step 2:** Write `docs/release/0.11-hardware.md` containing the spec's full 0.11 hardware checklist as an exact manual gate (boot banner first; AP join; all 14 types/status tick; bad pins; mono/rgb/blink and live RGB pin-change check; inactive pin snap-back; wrong password/retry/AP reachability; correct join/countdown/reconnect; password mask/serial/second browser; upload same-tab/other-tab dialog, Keep/Apply, Save/Reset/reboot, wrong-extension/oversize rejection and exactly-one-ABORT on in-flight abort; serial `text`; `forget`; `stop` during upload; Reset/Reboot; range readout; Demo warning/server-change flow), marking Wi-Fi optional where appropriate and noting this environment cannot run hardware.
-- [ ] **Step 3:** Update `docs/BACKLOG.md` 0.11 gates: mark demo firmware + preview + drift guard done, leave hardware session, static showcase, stability/distribution/presentation open; update date. Verify the spec's doc corrections (`beginSecure`, textarea status, `prsl_stop` restart note) are already present (commit 245c2d5) and make no redundant changes.
-- [ ] **Step 4:** Add concise `CHANGELOG.md` Unreleased bullet for demo firmware/drift guard/hardware checklist without touching `0.10.0` or release presentation.
-- [ ] **Step 5:** Commit `docs: document the 0.11 demo firmware and hardware gate`.
+- [x] **Step 1:** Write `examples/demo/README.md` in the spec order: what it is + showcase link, what you need (mono default works on bare devkit; WS2812 optional), before you flash (unauthenticated HTTP, WPA2 AP passphrase on serial/NVS, erase regenerates, plaintext NVS/notes), flash/connect commands and `ap`, first-run walkthrough in order Device → LED → File → Wi-Fi (optional) → Serial → Reset/Reboot with observable results and current dialog terms (same-tab upload applies silently; another tab gets dialog with Apply server/Keep mine), what Save means, checkbox verification list, adapting section (API_REFERENCE link; callbacks; rejections show only `Rejected: <label>`; safe pins; `prsl_stop` only main loop; file commit policy), troubleshooting, security (trusted LAN, reverse proxy/TLS caveat, `examples/secure`, plaintext/NVS residual risks).
+- [x] **Step 2:** Write `docs/release/0.11-hardware.md` containing the spec's full 0.11 hardware checklist as an exact manual gate (boot banner first; AP join; all 14 types/status tick; bad pins; mono/rgb/blink and live RGB pin-change check; inactive pin snap-back; wrong password/retry/AP reachability; correct join/countdown/reconnect; password mask/serial/second browser; upload same-tab/other-tab dialog, Keep/Apply, Save/Reset/reboot, wrong-extension/oversize rejection and exactly-one-ABORT on in-flight abort; serial `text`; `forget`; `stop` during upload; Reset/Reboot; range readout; Demo warning/server-change flow), marking Wi-Fi optional where appropriate and noting this environment cannot run hardware.
+- [x] **Step 3:** Update `docs/BACKLOG.md` 0.11 gates: mark demo firmware + preview + drift guard done, leave hardware session, static showcase, stability/distribution/presentation open; update date. Verify the spec's doc corrections (`beginSecure`, textarea status, `prsl_stop` restart note) are already present (commit 245c2d5) and make no redundant changes.
+- [x] **Step 4:** Add concise `CHANGELOG.md` Unreleased bullet for demo firmware/drift guard/hardware checklist without touching `0.10.0` or release presentation.
+- [x] **Step 5:** Commit `docs: document the 0.11 demo firmware and hardware gate`.
 
 ### Task 5: Full verification
 
-- [ ] Run `python3 scripts/check_demo_schema.py`.
-- [ ] Run `pytest test_server -q` (existing tests unchanged + new schema guard tests).
-- [ ] Run `npm test` after stopping any manual demo server on port 8000 (build assets unchanged; confirm no stale asset diff). Rerun after the final edit even if an earlier WIP run passed.
-- [ ] Run `pio run -d examples/demo` and `pio run -d tests/pio_smoke` if toolchain available.
-- [ ] Run `git diff --check` and `git status --short`; confirm frozen schema/client/0.10 files untouched.
-- [ ] Report commits, verification evidence, line-count deviation if any, and remaining manual hardware + release/showcase steps. Do not claim dependency updates: keep `espressif32@7.1.2`/Arduino 2.0.x and ESPAsyncWebServer 3.12.x; npm major updates are a separate maintenance task.
+- [x] Run `python3 scripts/check_demo_schema.py`.
+- [x] Run `pytest test_server -q` (existing tests unchanged + new schema guard tests).
+- [x] Run `npm test` after stopping any manual demo server on port 8000 (build assets unchanged; confirm no stale asset diff). Rerun after the final edit even if an earlier WIP run passed.
+- [x] Run `pio run -d examples/demo` and `pio run -d tests/pio_smoke` if toolchain available.
+- [x] Run `git diff --check` and `git status --short`; confirm frozen schema/client/0.10 files untouched.
+- [x] Report commits, verification evidence, line-count deviation if any, and remaining manual hardware + release/showcase steps. Do not claim dependency updates: keep `espressif32@7.1.2`/Arduino 2.0.x and ESPAsyncWebServer 3.12.x; npm major updates are a separate maintenance task.
 
 ## Out of Scope
 
