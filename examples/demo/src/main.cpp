@@ -829,8 +829,9 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
     case PRSL_UPLOAD_END: {
         size_t n = g_upload_len;
         g_upload_buf[n] = '\0';
-        /* Put the upload in the store and mark the label pending. The browser
-         * opens its server-change dialog; Save writes it to LittleFS. */
+        /* Put the upload in the store and mark the label pending. An untouched
+         * same-tab upload applies silently; other tabs (or a tab edited during
+         * upload) get the server-change dialog. Save writes it to LittleFS. */
         prsl_set_str("file.contents", g_upload_buf);
         prsl_set_str("file.notes", "notes.txt (pending)");
         prsl_set_dirty(true);
@@ -942,6 +943,8 @@ static esp_err_t on_save(void) {
     snprintf(phone, sizeof phone, "%s", v ? v : "");
     v = prsl_get("advanced.manifest_url");
     snprintf(manifest, sizeof manifest, "%s", v ? v : "");
+    /* 18 = the 19 registered settings fields minus the file label (the note
+     * contents is persisted through file.contents -> /notes.txt). */
     prsl_message(PRSL_MSG_INFO, "Saved 18 settings");
     Serial.printf("Saved 18 settings | email=%s phone=%s manifest=%s\n",
                   email, phone, manifest);
@@ -1837,12 +1840,18 @@ void setup() {
     WiFi.onEvent(on_wifi_event);
     init_ap_credentials();
 
-    /* 3. Register the schema, load typed fields, then let Parasol init. */
+    /* 3. Register the schema, load typed fields, then let Parasol init.
+     * load_typed_settings() must run before prsl_init(): on_get callbacks return
+     * strings, so number/bool fields are loaded as native JSON types here and
+     * prsl_init() leaves fields without an on_get callback untouched. Then
+     * prsl_init() calls every on_get() to load the string fields and wires the
+     * Save/Reset/Reboot callbacks. */
     register_fields();
     load_typed_settings();
     prsl_init(&g_server, on_save, on_reset, on_reboot);
 
-    /* 4. Management AP stays up for the life of the device. */
+    /* 4. Management AP stays up for the life of the device. AP and STA share
+     * one radio/channel; a successful STA join can briefly move the AP. */
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
                       IPAddress(255, 255, 255, 0));
@@ -1903,7 +1912,8 @@ void loop() {
         if (mode && !strcmp(mode, "blink")) led_apply();
     }
 
-    /* Read serial console input without blocking the loop. */
+    /* Read serial console input without blocking the loop. delay(10) yields to
+     * the Wi-Fi/AsyncTCP tasks and keeps the loop tick lightweight. */
     serial_loop();
     delay(10);
 }

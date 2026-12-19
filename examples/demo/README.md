@@ -148,8 +148,18 @@ commented header explaining its role.
 
 - Register every group and field **before** `prsl_init()`; one registration
   call per line keeps `scripts/check_demo_schema.py` able to guard the schema.
+- The demo code is project-specific, not a Parasol requirement. The callback
+  heads Parasol expects are: `const char *get_x(void)` for `on_get`;
+  `esp_err_t set_x(const char *group, const char *key, const prsl_val_t *v)`
+  for `on_set`; `esp_err_t upload_x(prsl_upload_t *u)` for file fields; and
+  `esp_err_t save(void)` / `reset(void)` / `reboot(void)` for lifecycle
+  callbacks. Comments at the start of Parts 2–5 in `src/main.cpp` spell out the
+  contracts.
 - Status fields use `is_status = true` and `prsl_broadcast_status()`; status
   payloads should stay small and contain no files or owner data.
+- `on_get` callbacks return strings, so number/bool fields are loaded with
+  `prsl_set_int()`/`prsl_set_bool()` before `prsl_init()`; fields without an
+  `on_get` keep those typed values.
 - `on_set` validates, accepts/discards via `prsl_set_*`, and calls
   `prsl_set_dirty(true)` only when the value changed. A rejected `on_set`
   surfaces in the browser only as `Rejected: <label>`, so log the reason on
