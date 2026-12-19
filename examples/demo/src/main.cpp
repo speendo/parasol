@@ -500,6 +500,11 @@ static void reload_store_from_nvs(void) {
 /* ═══════════════════════════════════════════════════════════════════════════
  *  PARASOL PART 3 — FIELD SETTERS (on_set)
  *  Called when the browser applies a field change (on blur/change, or Save).
+ *
+ *  prsl_set_*, prsl_set_dirty, prsl_message, and prsl_get are Parasol APIs. The
+ *  helpers called here are OURS, defined in "DEMO INTERNALS" below:
+ *  set_*_changed() (dirty only on real changes), valid_pin() (GPIO safety),
+ *  led_apply() (live LED update), log_line(), and parse_log_level().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Wi-Fi fields: SSID, password, auto-join. */
@@ -731,6 +736,11 @@ static esp_err_t on_misc_set(const char *group_id, const char *key,
 /* ═══════════════════════════════════════════════════════════════════════════
  *  PARASOL PART 4 — FILE UPLOAD CALLBACK (on_upload)
  *  Uploads stay in RAM; Save writes /notes.txt to LittleFS.
+ *
+ *  on_notes_upload() is the Parasol upload callback; prsl_set_*, prsl_push,
+ *  and prsl_message are Parasol APIs. ends_with_txt() is our local helper just
+ *  below. write_note_to_fs() (called later by on_save) is a local LittleFS
+ *  helper in "DEMO INTERNALS — STORAGE AND SMALL HELPERS" below.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 static bool ends_with_txt(const char *name) {
@@ -799,6 +809,11 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  PARASOL PART 5 — SAVE / RESET / REBOOT CALLBACKS
+ *
+ *  prsl_get, prsl_set_*, and prsl_message are Parasol APIs. The helpers they call
+ *  are OURS, defined in "DEMO INTERNALS" below: nvs_save_all(), write_note_to_fs(),
+ *  load_saved_wifi(), load_note_from_fs(), reload_store_from_nvs(), cancel_join(),
+ *  schedule_join(), wifi_status(), and led_apply().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Save is the persistence transaction:
@@ -1175,6 +1190,10 @@ static bool valid_pin(double v, int *out) {
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — LED DRIVER
  *  Mono PWM via LEDC and RGB WS2812 via RMT; both share led_apply().
+ *
+ *  ledc_* and rmt* calls are Arduino core APIs. rgb_write(), rgb_stop(),
+ *  led_detach(), and led_apply() are our local helpers, called by on_led_set()
+ *  and loop() (blink tick).
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Local helper: convert one hex digit (0-15); invalid characters become 0. */
@@ -1295,6 +1314,10 @@ static void led_apply(void) {
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — WI-FI STATE MACHINE
  *  The AP stays up; joins happen at boot and Save, with three retries.
+ *
+ *  WiFi.* calls are Arduino-ESP32 APIs. on_wifi_event(), wifi_status(),
+ *  cancel_join(), schedule_join(), begin_join_attempt(), take_wifi_fail(), and
+ *  wifi_loop() are our local helpers used by on_save(), on_reset(), and loop().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Local helper registered with Arduino WiFi.onEvent: keep the last disconnect
@@ -1468,6 +1491,9 @@ static void wifi_loop(void) {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — STATUS ROWS
+ *  update_status_fields() and init_status_fields() are our local helpers. They
+ *  write values into Parasol's store with prsl_set_str/prsl_set_int; loop()
+ *  broadcasts them with prsl_broadcast_status().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Local helper: refresh the changing Device rows through Parasol's store:
@@ -1509,6 +1535,10 @@ static void init_status_fields(void) {
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — SERIAL CONSOLE
  *  Line-based commands serviced from loop(); replies are never log-gated.
+ *
+ *  These helpers are OURS. They call Arduino Serial and Parasol APIs (prsl_get,
+ *  prsl_set_*, prsl_push, prsl_message, prsl_stop) plus our storage and Wi-Fi
+ *  helpers defined above. The "stop" command is the hardware-gate test hook.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Local serial-console helpers (ours; replies use Arduino Serial directly and
@@ -1687,6 +1717,9 @@ static void serial_loop(void) {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  ENTRY POINTS — AP CREDENTIALS, setup(), loop()
+ *  init_ap_credentials() and print_banner() are local helpers; their nvs_*
+ *  calls use our wrappers above. setup() calls Parasol's prsl_init()/prsl_start();
+ *  loop() services the demo and calls prsl_broadcast_status()/prsl_push().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Local helper: build the management AP identity. SSID includes the last two
