@@ -142,8 +142,9 @@ library is wired: field registration (the schema map) comes first, followed by
 field getters/setters, upload and Save/Reset/Reboot callbacks. Demo-specific
 internals (storage helpers, LED, Wi-Fi, status rows, serial console) follow
 below, with `setup()`/`loop()` at the end. Each field's options sit directly
-above its registration call, and each section starts with a commented header
-explaining its role.
+above its registration call, using named designated initializers (`platformio.ini`
+selects `-std=gnu++2a` for this example), and each section starts with a
+commented header explaining its role.
 
 - Register every group and field **before** `prsl_init()`; one registration
   call per line keeps `scripts/check_demo_schema.py` able to guard the schema.
