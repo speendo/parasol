@@ -31,6 +31,8 @@ jobs:
           python3 -m venv .venv
           . .venv/bin/activate
           pip install -r test_server/requirements.txt -q
+      - name: Check demo schema matches firmware registrations
+        run: python3 scripts/check_demo_schema.py
       - name: Build and test
         run: |
           . .venv/bin/activate
@@ -87,6 +89,10 @@ jobs:
         run: |
           . .venv-pio/bin/activate
           pio run -d tests/pio_smoke
+      - name: Build standalone demo example
+        run: |
+          . .venv-pio/bin/activate
+          pio run -d examples/demo
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
