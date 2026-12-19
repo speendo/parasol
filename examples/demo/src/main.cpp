@@ -2,32 +2,34 @@
  * Parasol demo — an ESP32 control panel that joins Wi-Fi, drives a mono PWM or
  * RGB WS2812 LED, keeps /notes.txt in LittleFS, and shows live device status.
  *
+ * ┌─ How a browser change flows through Parasol ─────────────────────────────┐
+ * │ 1. Browser edit ──▶ WebSocket "apply" ──▶ on_set() validates/stores.     │
+ * │ 2. on_set() marks the form dirty so the browser shows Save.              │
+ * │ 3. Browser Save ──▶ HTTP POST ──▶ on_save() persists to NVS/LittleFS,   │
+ * │    Parasol clears dirty, and pushes the saved values back.               │
+ * │ 4. Browser Reset ──▶ on_reset() reloads persisted values and pushes.     │
+ * │ 5. Browser Reboot ──▶ on_reboot() schedules esp_restart().               │
+ * └───────────────────────────────────────────────────────────────────────────┘
+ *
  * What this example teaches:
  *   - Register all groups/fields BEFORE prsl_init().
- *   - on_get callbacks load saved values when Parasol initializes or resets.
+ *   - on_get callbacks load saved values (init and Reset).
  *   - on_set callbacks validate live edits, update the store, and mark dirty.
- *     Rejecting the edit (returning an error) shows "Rejected: <label>" in the
- *     browser; discarding it (returning ESP_OK without writing) snaps the
- *     widget back. Both are demonstrated here.
- *   - on_save persists settings, on_reset reloads them, and on_reboot restarts.
+ *     Returning an error rejects the field ("Rejected: <label>" in the UI);
+ *     returning ESP_OK without writing discards the value so the widget snaps
+ *     back. Both patterns are used in this file.
+ *   - on_save persists; on_reset reloads; on_reboot schedules a restart.
  *   - Callbacks run inside web/upload tasks: keep them quick, and only call
- *     prsl_stop() from loop() (the serial "stop" hook shows how).
+ *     prsl_stop() from loop() (see the serial "stop" test hook).
  *
- * Reading order:
- *   1. Configuration and runtime state
- *   2. Small utilities (logging, NVS, LittleFS, value helpers)
- *   3. Persisted getters
- *   4. LED driver
- *   5. Field setters (Wi-Fi, LED, owner/advanced/demo/file)
- *   6. File upload handler
- *   7. Wi-Fi state machine
- *   8. Status rows
- *   9. Save / Reset / Reboot callbacks
- *  10. Serial console
- *  11. Field registration (the UI schema)
- *  12. setup() and loop()
+ * Reading guide:
+ *   TOP     Parasol-facing callbacks and schema registration — read these first
+ *           to see how the library integrates with the demo.
+ *   MIDDLE  Demo implementation details: storage, value checks, LED, Wi-Fi,
+ *           status rows, and the serial console.
+ *   BOTTOM  setup() and loop(), where Parasol is initialized and serviced.
  *
- * See ../../API_REFERENCE.md for the Parasol library contract.
+ * See ../../API_REFERENCE.md for the full Parasol library contract.
  */
 #include "prsl.h"
 #include "WiFi.h"
@@ -42,7 +44,10 @@
 #include <stdio.h>
 #include <string.h>
 
-/* ── Configuration ─────────────────────────────────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  CONFIGURATION
+ *  All pins, limits, timings, storage names, and defaults live here.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Management AP and NVS namespace. */
 #define AP_PREFIX              "parasol-demo-"
@@ -99,7 +104,9 @@
 enum { LOG_ERROR, LOG_WARN, LOG_INFO, LOG_DEBUG };
 #define DEF_LOG_LEVEL LOG_INFO
 
-/* ── Runtime state ─────────────────────────────────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  RUNTIME STATE
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Parasol's web server. A global keeps it alive for the whole sketch. */
 static AsyncWebServer g_server(80);
@@ -173,195 +180,31 @@ static char g_console[CONSOLE_MAX];
 static size_t g_console_len;
 static bool g_console_long;
 
-/* ── Small utilities: logging, value comparison, storage ───── */
+/* Supporting helpers used by the Parasol callbacks below. Their definitions
+ * live in the "Demo internals" part of the file; these prototypes let the
+ * Parasol-facing code stay near the top for readability. */
+static void log_line(int level, const char *fmt, ...);
+static const char *nvs_get_or(const char *key, const char *def);
+static int parse_log_level(const char *s);
+static bool set_str_changed(const char *path, const char *value);
+static bool set_int_changed(const char *path, int value);
+static bool set_bool_changed(const char *path, bool value);
+static bool valid_pin(double v, int *out);
+static void led_apply(void);
+static void load_typed_settings(void);
+static bool nvs_save_all(bool clear_wifi);
+static bool write_note_to_fs(const char *text);
+static void load_note_from_fs(void);
+static void load_saved_wifi(void);
+static void cancel_join(void);
+static void schedule_join(const char *ssid, bool countdown);
+static void wifi_status(int state, const char *text, const char *ip);
 
-/* Print one serial log line. Warnings/errors always print; info/debug only
- * print when Advanced -> Log level allows them. */
-static void log_line(int level, const char *fmt, ...) {
-    if (level > LOG_WARN && level > g_log_level) return;
-    char buf[192];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    Serial.println(buf);
-}
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  PARASOL PART 1 — FIELD GETTERS (on_get)
+ *  Called at init and on Reset to load persisted values into the store.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Read one string key from our NVS namespace. */
-static bool nvs_read(const char *key, char *out, size_t out_sz) {
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return false;
-    size_t len = out_sz;
-    esp_err_t err = nvs_get_str(h, key, out, &len);
-    nvs_close(h);
-    return err == ESP_OK;
-}
-
-/* Write one string key (used only for the generated AP passphrase). */
-static bool nvs_write_one(const char *key, const char *value) {
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
-    esp_err_t err = nvs_set_str(h, key, value);
-    if (err == ESP_OK) err = nvs_commit(h);
-    nvs_close(h);
-    return err == ESP_OK;
-}
-
-/* Read a key into the shared getter buffer, falling back to a default. */
-static const char *nvs_get_or(const char *key, const char *def) {
-    if (!nvs_read(key, g_get_buf, sizeof g_get_buf))
-        snprintf(g_get_buf, sizeof g_get_buf, "%s", def);
-    return g_get_buf;
-}
-
-static int parse_log_level(const char *s) {
-    return !strcmp(s, "error") ? LOG_ERROR :
-           !strcmp(s, "warn") ? LOG_WARN :
-           !strcmp(s, "debug") ? LOG_DEBUG : LOG_INFO;
-}
-
-/* Load /notes.txt from LittleFS, or the sample note before the first save. */
-static void load_note_from_fs(void) {
-    File f = LittleFS.open(NOTES_PATH, "r");
-    if (!f) {
-        g_note_exists = false;
-        snprintf(g_saved_note, sizeof g_saved_note, "%s", DEFAULT_NOTE);
-        return;
-    }
-    g_saved_note[f.readBytes(g_saved_note, FILE_MAX)] = '\0';
-    f.close();
-    g_note_exists = true;
-}
-
-/* Commit a note to LittleFS. The caller validates the 2 KB limit first. */
-static bool write_note_to_fs(const char *text) {
-    File f = LittleFS.open(NOTES_PATH, "w");
-    if (!f) return false;
-    size_t n = strlen(text);
-    bool ok = f.write((const uint8_t *)text, n) == n;
-    f.close();
-    if (!ok) return false;
-    snprintf(g_saved_note, sizeof g_saved_note, "%s", text);
-    g_note_exists = true;
-    return true;
-}
-
-/* Load the Wi-Fi credentials previously committed to NVS. */
-static void load_saved_wifi(void) {
-    if (!nvs_read("ssid", g_saved_ssid, sizeof g_saved_ssid)) g_saved_ssid[0] = '\0';
-    g_pass_set = nvs_read("password", g_pass, sizeof g_pass) && g_pass[0];
-    if (!g_pass_set) g_pass[0] = '\0';
-    snprintf(g_saved_pass, sizeof g_saved_pass, "%s", g_pass);
-    g_pass_pending = false;
-}
-
-static int nvs_int_or(const char *key, int def) {
-    return nvs_read(key, g_get_buf, sizeof g_get_buf) ? atoi(g_get_buf) : def;
-}
-
-static bool nvs_bool_or(const char *key, bool def) {
-    return nvs_read(key, g_get_buf, sizeof g_get_buf) ? g_get_buf[0] == '1' : def;
-}
-
-/* Load typed fields (number/bool) directly; Parasol's on_get callbacks return
- * strings, and these fields need native JSON types for the browser widgets. */
-static void load_typed_settings(void) {
-    prsl_set_bool("wifi.auto_join", nvs_bool_or("auto_join", true));
-    prsl_set_int("led.mono_pin", nvs_int_or("mono_pin", DEF_MONO_PIN));
-    prsl_set_int("led.rgb_pin", nvs_int_or("rgb_pin", DEF_RGB_PIN));
-    prsl_set_int("led.brightness", nvs_int_or("brightness", DEF_BRIGHTNESS));
-    prsl_set_bool("led.enabled", nvs_bool_or("enabled", true));
-    prsl_set_bool("demo.change", nvs_bool_or("change", false));
-    g_log_level = parse_log_level(nvs_get_or("log_level", "info"));
-}
-
-/* Helpers used while saving all settings in one NVS transaction. */
-static bool nvs_put(nvs_handle_t h, const char *key, const char *value) {
-    return nvs_set_str(h, key, value ? value : "") == ESP_OK;
-}
-
-static bool nvs_put_int(nvs_handle_t h, const char *key, const char *path) {
-    int v = 0;
-    char b[16];
-    prsl_get_int(path, &v);
-    snprintf(b, sizeof b, "%d", v);
-    return nvs_put(h, key, b);
-}
-
-static bool nvs_put_bool(nvs_handle_t h, const char *key, const char *path) {
-    bool v = false;
-    prsl_get_bool(path, &v);
-    return nvs_put(h, key, v ? "1" : "0");
-}
-
-/* Persist every settings field (except /notes.txt, which lives in LittleFS)
- * in one NVS open/commit. clear_wifi removes the saved network; the real Wi-Fi
- * password is written only when on_set captured a new one. */
-static bool nvs_save_all(bool clear_wifi) {
-    nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
-
-    bool ok = true;
-    bool wrote_pass = false;
-
-    if (clear_wifi) {
-        /* Clearing SSID is the UI equivalent of "forget". */
-        (void)nvs_erase_key(h, "ssid");
-        (void)nvs_erase_key(h, "password");
-    } else {
-        ok = nvs_put(h, "ssid", prsl_get("wifi.ssid")) && ok;
-        if (g_pass_pending) {
-            if (nvs_set_str(h, "password", g_pass) == ESP_OK) wrote_pass = true;
-            else ok = false;
-        }
-    }
-
-    ok = nvs_put_bool(h, "auto_join", "wifi.auto_join") && ok;
-    ok = nvs_put(h, "output", prsl_get("led.output")) && ok;
-    ok = nvs_put_int(h, "mono_pin", "led.mono_pin") && ok;
-    ok = nvs_put_int(h, "rgb_pin", "led.rgb_pin") && ok;
-    ok = nvs_put_int(h, "brightness", "led.brightness") && ok;
-    ok = nvs_put(h, "color", prsl_get("led.color")) && ok;
-    ok = nvs_put(h, "mode", prsl_get("led.mode")) && ok;
-    ok = nvs_put_bool(h, "enabled", "led.enabled") && ok;
-    ok = nvs_put(h, "email", prsl_get("owner.email")) && ok;
-    ok = nvs_put(h, "phone", prsl_get("owner.phone")) && ok;
-    ok = nvs_put(h, "log_level", prsl_get("advanced.log_level")) && ok;
-    ok = nvs_put(h, "manifest_url", prsl_get("advanced.manifest_url")) && ok;
-    ok = nvs_put(h, "level", prsl_get("demo.level")) && ok;
-    ok = nvs_put(h, "text", prsl_get("demo.text")) && ok;
-    ok = nvs_put_bool(h, "change", "demo.change") && ok;
-
-    esp_err_t commit = ok ? nvs_commit(h) : ESP_FAIL;
-    nvs_close(h);
-    if (ok && commit == ESP_OK && wrote_pass) g_pass_pending = false;
-    return ok && commit == ESP_OK;
-}
-
-/* Return true when a value actually changed, so on_set marks dirty only for
- * real edits (a Save body includes unchanged fields too). */
-static bool set_str_changed(const char *path, const char *value) {
-    const char *old = prsl_get(path);
-    if (old && !strcmp(old, value)) return false;
-    prsl_set_str(path, value);
-    return true;
-}
-
-static bool set_int_changed(const char *path, int value) {
-    int old = 0;
-    if (prsl_get_int(path, &old) == ESP_OK && old == value) return false;
-    prsl_set_int(path, value);
-    return true;
-}
-
-static bool set_bool_changed(const char *path, bool value) {
-    bool old = false;
-    if (prsl_get_bool(path, &old) == ESP_OK && old == value) return false;
-    prsl_set_bool(path, value);
-    return true;
-}
-
-/* ── Persisted getters (on_get callbacks) ──────────────────── */
 /* Parasol calls these once at init and again on Reset. The password getter
  * returns only the mask; /notes.txt contents are already in g_saved_note. */
 static const char *get_ssid(void) { return nvs_get_or("ssid", ""); }
@@ -397,134 +240,10 @@ static void reload_store_from_nvs(void) {
     load_typed_settings();
 }
 
-/* ── LED driver ────────────────────────────────────────────── */
-
-/* Convert one hex digit (0-15); invalid characters become 0. */
-static int hex_nibble(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return (c >= 'A' && c <= 'F') ? c - 'A' + 10 : 0;
-}
-
-/* neopixelWrite() keeps a static RMT handle on its first pin, so changing the
- * RGB pin at runtime would keep driving the old pin. This tiny core-RMT helper
- * deinitializes/reinitializes when the pin changes; timing matches WS2812. */
-static void rgb_write(int pin, uint8_t r, uint8_t g, uint8_t b) {
-    if (g_rgb_rmt && g_rgb_rmt_pin != pin) {
-        rmtDeinit(g_rgb_rmt);
-        g_rgb_rmt = NULL;
-        g_rgb_rmt_pin = -1;
-    }
-    if (!g_rgb_rmt) {
-        g_rgb_rmt = rmtInit(pin, RMT_TX_MODE, RMT_MEM_64);
-        if (!g_rgb_rmt) return;
-        rmtSetTick(g_rgb_rmt, 100);
-        g_rgb_rmt_pin = pin;
-    }
-    /* 24 bits GRB: each bit is a high pulse (8 or 4 ticks) then a low pulse. */
-    rmt_data_t d[24];
-    uint8_t c[3] = {g, r, b};
-    for (int i = 0; i < 24; i++) {
-        bool one = (c[i / 8] & (1 << (7 - (i % 8)))) != 0;
-        d[i].level0 = 1;
-        d[i].duration0 = one ? 8 : 4;
-        d[i].level1 = 0;
-        d[i].duration1 = one ? 4 : 8;
-    }
-    rmtWriteBlocking(g_rgb_rmt, d, 24);
-}
-
-/* Turn the RGB driver off and release its RMT channel. */
-static void rgb_stop(void) {
-    if (!g_rgb_rmt) return;
-    rgb_write(g_rgb_rmt_pin, 0, 0, 0);
-    rmtDeinit(g_rgb_rmt);
-    g_rgb_rmt = NULL;
-    g_rgb_rmt_pin = -1;
-}
-
-/* Stop whichever LED driver is currently attached. */
-static void led_detach(void) {
-    if (g_led_driver == 1) {
-        ledcWrite(LED_PWM_CHANNEL, 0);
-        ledcDetachPin(g_led_pin);
-    } else if (g_led_driver == 2) {
-        rgb_stop();
-    }
-    g_led_driver = 0;
-    g_led_pin = -1;
-}
-
-/* Shared apply helper for both outputs and blink ticks. It reads the current
- * store values, switches drivers/pins if needed, and writes the LED. */
-static void led_apply(void) {
-    const char *out = prsl_get("led.output");
-    bool mono = !out || strcmp(out, "rgb") != 0;
-
-    int mono_pin = DEF_MONO_PIN;
-    int rgb_pin = DEF_RGB_PIN;
-    int bright = DEF_BRIGHTNESS;
-    bool enabled = true;
-    prsl_get_int("led.mono_pin", &mono_pin);
-    prsl_get_int("led.rgb_pin", &rgb_pin);
-    prsl_get_int("led.brightness", &bright);
-    prsl_get_bool("led.enabled", &enabled);
-
-    const char *mode = prsl_get("led.mode");
-    bool blink = mode && !strcmp(mode, "blink");
-    bool on = enabled && !(blink && g_blink_off);
-
-    int want_driver = mono ? 1 : 2;
-    int want_pin = mono ? mono_pin : rgb_pin;
-    if (g_led_driver && (g_led_driver != want_driver || g_led_pin != want_pin))
-        led_detach();
-
-    if (mono) {
-        if (g_led_driver != 1) {
-            ledcSetup(LED_PWM_CHANNEL, LED_PWM_FREQ, LED_PWM_BITS);
-            ledcAttachPin(mono_pin, LED_PWM_CHANNEL);
-            g_led_driver = 1;
-            g_led_pin = mono_pin;
-        }
-        ledcWrite(LED_PWM_CHANNEL, on ? (uint32_t)bright : 0);
-        return;
-    }
-
-    if (g_led_driver != 2) {
-        g_led_driver = 2;
-        g_led_pin = rgb_pin;
-    }
-    if (!on) {
-        rgb_write(rgb_pin, 0, 0, 0);
-        return;
-    }
-
-    /* Parse #rrggbb and scale each channel by brightness/255. */
-    char color[8];
-    const char *c = prsl_get("led.color");
-    snprintf(color, sizeof color, "%s", c ? c : DEF_COLOR);
-    int r = 0, g = 0, b = 0;
-    if (strlen(color) == 7 && color[0] == '#') {
-        r = hex_nibble(color[1]) * 16 + hex_nibble(color[2]);
-        g = hex_nibble(color[3]) * 16 + hex_nibble(color[4]);
-        b = hex_nibble(color[5]) * 16 + hex_nibble(color[6]);
-    }
-    rgb_write(rgb_pin, r * bright / 255, g * bright / 255, b * bright / 255);
-}
-
-/* ── Field setters (on_set callbacks) ──────────────────────── */
-
-/* Reject pins reserved for SPI flash (6-11), boot strapping (0/12/15), and
- * anything outside the classic ESP32 GPIO range. Pin 2 is allowed because most
- * devkits wire the onboard LED there. */
-static bool valid_pin(double v, int *out) {
-    if (!(v >= 0 && v <= PIN_MAX)) return false;
-    int p = (int)v;
-    if (v != (double)p || p == 0 || (p >= 6 && p <= 11) || p == 12 || p == 15)
-        return false;
-    *out = p;
-    return true;
-}
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  PARASOL PART 2 — FIELD SETTERS (on_set)
+ *  Called when the browser applies a field change (on blur/change, or Save).
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Wi-Fi fields: SSID, password, auto-join. */
 static esp_err_t on_wifi_set(const char *group_id, const char *key,
@@ -752,7 +471,10 @@ static esp_err_t on_misc_set(const char *group_id, const char *key,
     return ESP_ERR_INVALID_ARG;
 }
 
-/* ── File upload handler (RAM only until Save) ─────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  PARASOL PART 3 — FILE UPLOAD CALLBACK (on_upload)
+ *  Uploads stay in RAM; Save writes /notes.txt to LittleFS.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 static bool ends_with_txt(const char *name) {
     size_t n = strlen(name);
@@ -818,7 +540,584 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
     return ESP_OK;
 }
 
-/* ── Wi-Fi state machine ───────────────────────────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  PARASOL PART 4 — SAVE / RESET / REBOOT CALLBACKS
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Save is the persistence transaction:
+ *   1. clear the one-shot Demo checkbox and any stale deferred dirty push;
+ *   2. write settings/credentials to NVS (the saved snapshot);
+ *   3. write /notes.txt only if it changed;
+ *   4. emit messages and echo owner/manifest fields on serial;
+ *   5. if Demo "Simulate server change" was checked, change Owner email AFTER
+ *      the snapshot, push it once the Save HTTP response has flushed, and stay
+ *      dirty so Save remains available; Reset restores the snapshot;
+ *   6. schedule a Wi-Fi join if the credentials changed or the last attempt
+ *      failed.
+ */
+static esp_err_t on_save(void) {
+    /* A newer Save supersedes an older Demo dirty push still waiting in loop. */
+    g_demo_dirty_pending = false;
+    g_demo_dirty_at = 0;
+
+    bool simulate = false;
+    prsl_get_bool("demo.change", &simulate);
+    if (simulate) prsl_set_bool("demo.change", false);   /* before snapshot */
+
+    char ssid[SSID_MAX + 1];
+    const char *ps = prsl_get("wifi.ssid");
+    snprintf(ssid, sizeof ssid, "%s", ps ? ps : "");
+    bool clear_wifi = ssid[0] == '\0';
+    bool wifi_changed = strcmp(ssid, g_saved_ssid) != 0 ||
+                        strcmp(g_pass, g_saved_pass) != 0;
+
+    if (clear_wifi) {
+        /* Empty SSID is the UI equivalent of serial "forget". */
+        cancel_join();
+        WiFi.disconnect(false, false);
+        g_pass[0] = '\0';
+        g_pass_set = g_pass_pending = false;
+        prsl_set_str("wifi.password", "");
+        wifi_status(WIFI_IDLE, "Idle", "—");
+    }
+
+    if (!nvs_save_all(clear_wifi)) {
+        log_line(LOG_ERROR, "Save failed: NVS");
+        return ESP_FAIL;
+    }
+
+    const char *contents = prsl_get("file.contents");
+    if (!contents) contents = "";
+    if (!g_note_exists || strcmp(contents, g_saved_note) != 0) {
+        if (strlen(contents) > FILE_MAX || !write_note_to_fs(contents)) {
+            log_line(LOG_ERROR, "Save failed: /notes.txt");
+            return ESP_FAIL;
+        }
+        Serial.printf("Saved /notes.txt (%u bytes)\n", (unsigned)strlen(contents));
+    }
+    prsl_set_str("file.notes", "notes.txt");
+
+    if (clear_wifi) {
+        g_saved_ssid[0] = '\0';
+        g_saved_pass[0] = '\0';
+    } else {
+        snprintf(g_saved_ssid, sizeof g_saved_ssid, "%s", ssid);
+        snprintf(g_saved_pass, sizeof g_saved_pass, "%s", g_pass);
+    }
+
+    /* Echo the stored-only Owner/Manifest fields on serial as documented. */
+    char email[EMAIL_MAX + 1], phone[PHONE_MAX + 1], manifest[URL_MAX + 1];
+    const char *v = prsl_get("owner.email");
+    snprintf(email, sizeof email, "%s", v ? v : "");
+    v = prsl_get("owner.phone");
+    snprintf(phone, sizeof phone, "%s", v ? v : "");
+    v = prsl_get("advanced.manifest_url");
+    snprintf(manifest, sizeof manifest, "%s", v ? v : "");
+    prsl_message(PRSL_MSG_INFO, "Saved 18 settings");
+    Serial.printf("Saved 18 settings | email=%s phone=%s manifest=%s\n",
+                  email, phone, manifest);
+
+    if (clear_wifi) {
+        prsl_message(PRSL_MSG_INFO, "Wi-Fi cleared");
+        log_line(LOG_INFO, "Wi-Fi cleared");
+    }
+
+    /* Demo -> Message level: emit on every Save while a level is selected.
+     * The level itself stays selected; the user chooses None to stop. */
+    char level[8], text[PRSL_MSG_MAX + 1];
+    v = prsl_get("demo.level");
+    snprintf(level, sizeof level, "%s", v ? v : "none");
+    v = prsl_get("demo.text");
+    snprintf(text, sizeof text, "%s", v ? v : "");
+    if (strcmp(level, "none") && text[0]) {
+        prsl_msg_level_t lvl = !strcmp(level, "warning") ? PRSL_MSG_WARNING :
+                               !strcmp(level, "error") ? PRSL_MSG_ERROR :
+                               PRSL_MSG_INFO;
+        prsl_message(lvl, text);
+    }
+
+    if (simulate) {
+        /* Change Owner email only AFTER the NVS snapshot above, so Reset can
+         * restore the old email and unchecked checkbox. */
+        g_change_count++;
+        char changed[32];
+        snprintf(changed, sizeof changed, "changed%d@example.com", g_change_count);
+        prsl_set_str("owner.email", changed);
+        prsl_message(PRSL_MSG_INFO, "Simulated a server change to Owner email");
+        Serial.printf("Simulated server change: owner.email=%s\n", changed);
+
+        /* Parasol clears dirty after on_save returns, then pushes settings and
+         * sends HTTP 200. Push the simulated email as dirty again from loop()
+         * once the response has flushed, so Apply server leaves Save visible. */
+        g_demo_dirty_at = millis() + DEMO_DIRTY_DELAY_MS;
+        g_demo_dirty_pending = true;
+    }
+
+    if (!clear_wifi) {
+        if (!(g_pass_set && strlen(g_pass) >= PASS_MIN)) {
+            prsl_message(PRSL_MSG_WARNING, "Enter a Wi-Fi password");
+            log_line(LOG_WARN, "Wi-Fi not joined: password required");
+        } else if (wifi_changed || g_wifi_state == WIFI_FAILED) {
+            schedule_join(ssid, true);
+        }
+    }
+    return ESP_OK;
+}
+
+/* Reset is undo, not factory reset: discard the upload buffer, cancel pending
+ * Wi-Fi work, reload NVS + /notes.txt, reapply the LED, and report the result. */
+static esp_err_t on_reset(void) {
+    g_demo_dirty_pending = false;
+    g_upload_len = 0;
+    cancel_join();
+    if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);
+    load_saved_wifi();
+    load_note_from_fs();
+    reload_store_from_nvs();
+
+    if (WiFi.status() == WL_CONNECTED && g_saved_ssid[0]) {
+        char ip[20];
+        snprintf(ip, sizeof ip, "%s", WiFi.localIP().toString().c_str());
+        wifi_status(WIFI_CONNECTED, "Connected", ip);
+    } else {
+        wifi_status(WIFI_IDLE, "Idle", "—");
+    }
+    led_apply();
+    prsl_message(PRSL_MSG_INFO,
+                 "Changes discarded — Reset is not a factory reset");
+    Serial.println("Reset: changes discarded (not a factory reset)");
+    return ESP_OK;
+}
+
+/* Schedule the reboot after the HTTP response has had time to flush; loop()
+ * calls esp_restart(). Never call prsl_stop() from a callback. */
+static esp_err_t on_reboot(void) {
+    prsl_message(PRSL_MSG_INFO, "Rebooting…");
+    Serial.println("Rebooting…");
+    g_reboot_at = millis() + REBOOT_DELAY_MS;
+    return ESP_OK;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  PARASOL PART 5 — FIELD REGISTRATION (the UI schema)
+ *  Groups first, then fields. Keep every registration call on ONE line:
+ *  scripts/check_demo_schema.py parses these lines against demo_schema.json.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Options for select/radio fields (value, label pairs). */
+static const char *output_opts[][2] = {{"mono", "Mono"}, {"rgb", "RGB"}};
+static const char *mode_opts[][2] = {{"solid", "Solid"}, {"blink", "Blink"}};
+static const char *log_opts[][2] = {{"error", "Error"}, {"warn", "Warn"},
+                                    {"info", "Info"}, {"debug", "Debug"}};
+static const char *demo_level_opts[][2] = {{"none", "None"}, {"info", "Info"},
+                                           {"warning", "Warning"}, {"error", "Error"}};
+
+/* prsl_field_opts_t is positional to stay valid before C++20:
+ *   { is_status, on_get, on_set, help, attrs }
+ * Status fields pass true and have no callbacks. */
+static const prsl_field_opts_t ssid_opts = {false, get_ssid, on_wifi_set, "Network name (1–32 characters)", "{'maxlength':32,'placeholder':'MyNetwork'}"};
+static const prsl_field_opts_t password_opts = {false, get_password, on_wifi_set, "8–63 characters; applied on blur and never shown again", "{'maxlength':64}"};
+static const prsl_field_opts_t auto_join_opts = {false, NULL, on_wifi_set, "Join the saved network at boot", NULL};
+static const prsl_field_opts_t output_opts_f = {false, get_output, on_led_set, "Mono PWM or an RGB (WS2812) pixel", NULL};
+static const prsl_field_opts_t mono_pin_opts = {false, NULL, on_led_set, "PWM pin when Output is Mono", "{'min':0,'max':33,'step':1}"};
+static const prsl_field_opts_t rgb_pin_opts = {false, NULL, on_led_set, "WS2812 data pin when Output is RGB", "{'min':0,'max':33,'step':1}"};
+static const prsl_field_opts_t brightness_opts = {false, NULL, on_led_set, "PWM duty, or the RGB scale", "{'min':0,'max':255,'step':1}"};
+static const prsl_field_opts_t color_opts = {false, get_color, on_led_set, "RGB output only", NULL};
+static const prsl_field_opts_t mode_opts_f = {false, get_mode, on_led_set, NULL, NULL};
+static const prsl_field_opts_t enabled_opts = {false, NULL, on_led_set, "Turn the LED on or off without changing its settings", NULL};
+/* prsl_file_opts_t is also positional:
+ *   { on_get, on_upload, accept, max_size, idle_timeout_ms, help, attrs } */
+static const prsl_file_opts_t notes_opts = {get_notes_label, on_notes_upload, ".txt", FILE_MAX, UPLOAD_IDLE_MS, "Text file, up to 2 KB", NULL};
+static const prsl_field_opts_t contents_opts = {false, get_contents, on_misc_set, "Saved to /notes.txt on Save", "{'maxlength':2048}"};
+static const prsl_field_opts_t email_opts = {false, get_email, on_misc_set, "Optional; echoed by status", NULL};
+static const prsl_field_opts_t phone_opts = {false, get_phone, on_misc_set, "Optional; digits, spaces, +, -, ( )", "{'inputmode':'tel','pattern':'[0-9+()\\\\-]{7,20}','maxlength':20,'placeholder':'+1 555 0100'}"};
+static const prsl_field_opts_t log_level_opts = {false, get_log_level_s, on_misc_set, "Gates chatter", NULL};
+static const prsl_field_opts_t manifest_opts = {false, get_manifest, on_misc_set, "Optional; stored and echoed", NULL};
+static const prsl_field_opts_t demo_level_opts_f = {false, get_level, on_misc_set, "Send this message on Save; choose None to stop", NULL};
+static const prsl_field_opts_t demo_text_opts = {false, get_text, on_misc_set, "Shown in the status row", NULL};
+static const prsl_field_opts_t demo_change_opts = {false, NULL, on_misc_set, "On Save, changes Owner email once and resets this checkbox", NULL};
+static const prsl_field_opts_t status_opts = {true, NULL, NULL, NULL, NULL};
+static const prsl_field_opts_t uptime_opts = {true, NULL, NULL, "Refreshed every 3 seconds", NULL};
+
+/* Register groups first, then their fields. Order here defines UI order. */
+static void register_fields(void) {
+    /* Settings groups. */
+    prsl_add_group("wifi", "Wi-Fi");
+    prsl_add_group("led", "LED");
+    prsl_add_group("file", "File");
+    prsl_add_group("owner", "Owner");
+    prsl_add_group("advanced", "Advanced");
+    prsl_add_group("demo", "Demo");
+    /* Status group (read-only rows). */
+    prsl_add_group("device", "Device");
+
+    /* Wi-Fi. */
+    prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
+    prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
+    prsl_add_field(PRSL_CHECKBOX, "wifi", "auto_join", "Auto-join on boot", &auto_join_opts);
+
+    /* LED. */
+    prsl_add_field_opts(PRSL_SELECT, "led", "output", "Output", output_opts, 2, &output_opts_f);
+    prsl_add_field(PRSL_NUMBER, "led", "mono_pin", "Mono pin", &mono_pin_opts);
+    prsl_add_field(PRSL_NUMBER, "led", "rgb_pin", "RGB pin", &rgb_pin_opts);
+    prsl_add_field(PRSL_RANGE, "led", "brightness", "Brightness", &brightness_opts);
+    prsl_add_field(PRSL_COLOR, "led", "color", "Color", &color_opts);
+    prsl_add_field_opts(PRSL_RADIO, "led", "mode", "Mode", mode_opts, 2, &mode_opts_f);
+    prsl_add_field(PRSL_SWITCH, "led", "enabled", "Enabled", &enabled_opts);
+
+    /* File: read-only label + editable textarea. */
+    prsl_add_file_field("file", "notes", "Notes", &notes_opts);
+    prsl_add_field(PRSL_TEXTAREA, "file", "contents", "Contents", &contents_opts);
+
+    /* Owner: stored/echoed only. */
+    prsl_add_field(PRSL_EMAIL, "owner", "email", "Email", &email_opts);
+    prsl_add_field(PRSL_TEL, "owner", "phone", "Phone", &phone_opts);
+
+    /* Advanced: log level + stored/echoed manifest URL. */
+    prsl_add_field_opts(PRSL_SELECT, "advanced", "log_level", "Log level", log_opts, 4, &log_level_opts);
+    prsl_add_field(PRSL_URL, "advanced", "manifest_url", "Manifest URL", &manifest_opts);
+
+    /* Demo controls for manual review of messages/server changes. */
+    prsl_add_field_opts(PRSL_RADIO, "demo", "level", "Message level", demo_level_opts, 4, &demo_level_opts_f);
+    prsl_add_field(PRSL_TEXT, "demo", "text", "Message text", &demo_text_opts);
+    prsl_add_field(PRSL_CHECKBOX, "demo", "change", "Simulate server change", &demo_change_opts);
+
+    /* Device status rows (is_status = true via status_opts/uptime_opts). */
+    prsl_add_field(PRSL_TEXT, "device", "chip", "Chip", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "mac", "MAC", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "uptime", "Uptime", &uptime_opts);
+    prsl_add_field(PRSL_TEXT, "device", "heap", "Free heap", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "ap_ip", "AP IP", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "home_ip", "Home IP", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "wifi", "Wi-Fi", &status_opts);
+    prsl_add_field(PRSL_NUMBER, "device", "rssi", "RSSI", &status_opts);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  DEMO INTERNALS — STORAGE AND SMALL HELPERS
+ *  NVS/LittleFS access and format helpers used by the Parasol callbacks above.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Print one serial log line. Warnings/errors always print; info/debug only
+ * print when Advanced -> Log level allows them. */
+static void log_line(int level, const char *fmt, ...) {
+    if (level > LOG_WARN && level > g_log_level) return;
+    char buf[192];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    Serial.println(buf);
+}
+
+/* Read one string key from our NVS namespace. */
+static bool nvs_read(const char *key, char *out, size_t out_sz) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return false;
+    size_t len = out_sz;
+    esp_err_t err = nvs_get_str(h, key, out, &len);
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+/* Write one string key (used only for the generated AP passphrase). */
+static bool nvs_write_one(const char *key, const char *value) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_set_str(h, key, value);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
+/* Read a key into the shared getter buffer, falling back to a default. */
+static const char *nvs_get_or(const char *key, const char *def) {
+    if (!nvs_read(key, g_get_buf, sizeof g_get_buf))
+        snprintf(g_get_buf, sizeof g_get_buf, "%s", def);
+    return g_get_buf;
+}
+
+static int parse_log_level(const char *s) {
+    return !strcmp(s, "error") ? LOG_ERROR :
+           !strcmp(s, "warn") ? LOG_WARN :
+           !strcmp(s, "debug") ? LOG_DEBUG : LOG_INFO;
+}
+
+/* Load /notes.txt from LittleFS, or the sample note before the first save. */
+static void load_note_from_fs(void) {
+    File f = LittleFS.open(NOTES_PATH, "r");
+    if (!f) {
+        g_note_exists = false;
+        snprintf(g_saved_note, sizeof g_saved_note, "%s", DEFAULT_NOTE);
+        return;
+    }
+    g_saved_note[f.readBytes(g_saved_note, FILE_MAX)] = '\0';
+    f.close();
+    g_note_exists = true;
+}
+
+/* Commit a note to LittleFS. The caller validates the 2 KB limit first. */
+static bool write_note_to_fs(const char *text) {
+    File f = LittleFS.open(NOTES_PATH, "w");
+    if (!f) return false;
+    size_t n = strlen(text);
+    bool ok = f.write((const uint8_t *)text, n) == n;
+    f.close();
+    if (!ok) return false;
+    snprintf(g_saved_note, sizeof g_saved_note, "%s", text);
+    g_note_exists = true;
+    return true;
+}
+
+/* Load the Wi-Fi credentials previously committed to NVS. */
+static void load_saved_wifi(void) {
+    if (!nvs_read("ssid", g_saved_ssid, sizeof g_saved_ssid)) g_saved_ssid[0] = '\0';
+    g_pass_set = nvs_read("password", g_pass, sizeof g_pass) && g_pass[0];
+    if (!g_pass_set) g_pass[0] = '\0';
+    snprintf(g_saved_pass, sizeof g_saved_pass, "%s", g_pass);
+    g_pass_pending = false;
+}
+
+static int nvs_int_or(const char *key, int def) {
+    return nvs_read(key, g_get_buf, sizeof g_get_buf) ? atoi(g_get_buf) : def;
+}
+
+static bool nvs_bool_or(const char *key, bool def) {
+    return nvs_read(key, g_get_buf, sizeof g_get_buf) ? g_get_buf[0] == '1' : def;
+}
+
+/* Load typed fields (number/bool) directly; Parasol's on_get callbacks return
+ * strings, and these fields need native JSON types for the browser widgets. */
+static void load_typed_settings(void) {
+    prsl_set_bool("wifi.auto_join", nvs_bool_or("auto_join", true));
+    prsl_set_int("led.mono_pin", nvs_int_or("mono_pin", DEF_MONO_PIN));
+    prsl_set_int("led.rgb_pin", nvs_int_or("rgb_pin", DEF_RGB_PIN));
+    prsl_set_int("led.brightness", nvs_int_or("brightness", DEF_BRIGHTNESS));
+    prsl_set_bool("led.enabled", nvs_bool_or("enabled", true));
+    prsl_set_bool("demo.change", nvs_bool_or("change", false));
+    g_log_level = parse_log_level(nvs_get_or("log_level", "info"));
+}
+
+/* Helpers used while saving all settings in one NVS transaction. */
+static bool nvs_put(nvs_handle_t h, const char *key, const char *value) {
+    return nvs_set_str(h, key, value ? value : "") == ESP_OK;
+}
+
+static bool nvs_put_int(nvs_handle_t h, const char *key, const char *path) {
+    int v = 0;
+    char b[16];
+    prsl_get_int(path, &v);
+    snprintf(b, sizeof b, "%d", v);
+    return nvs_put(h, key, b);
+}
+
+static bool nvs_put_bool(nvs_handle_t h, const char *key, const char *path) {
+    bool v = false;
+    prsl_get_bool(path, &v);
+    return nvs_put(h, key, v ? "1" : "0");
+}
+
+/* Persist every settings field (except /notes.txt, which lives in LittleFS)
+ * in one NVS open/commit. clear_wifi removes the saved network; the real Wi-Fi
+ * password is written only when on_set captured a new one. */
+static bool nvs_save_all(bool clear_wifi) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+
+    bool ok = true;
+    bool wrote_pass = false;
+
+    if (clear_wifi) {
+        /* Clearing SSID is the UI equivalent of "forget". */
+        (void)nvs_erase_key(h, "ssid");
+        (void)nvs_erase_key(h, "password");
+    } else {
+        ok = nvs_put(h, "ssid", prsl_get("wifi.ssid")) && ok;
+        if (g_pass_pending) {
+            if (nvs_set_str(h, "password", g_pass) == ESP_OK) wrote_pass = true;
+            else ok = false;
+        }
+    }
+
+    ok = nvs_put_bool(h, "auto_join", "wifi.auto_join") && ok;
+    ok = nvs_put(h, "output", prsl_get("led.output")) && ok;
+    ok = nvs_put_int(h, "mono_pin", "led.mono_pin") && ok;
+    ok = nvs_put_int(h, "rgb_pin", "led.rgb_pin") && ok;
+    ok = nvs_put_int(h, "brightness", "led.brightness") && ok;
+    ok = nvs_put(h, "color", prsl_get("led.color")) && ok;
+    ok = nvs_put(h, "mode", prsl_get("led.mode")) && ok;
+    ok = nvs_put_bool(h, "enabled", "led.enabled") && ok;
+    ok = nvs_put(h, "email", prsl_get("owner.email")) && ok;
+    ok = nvs_put(h, "phone", prsl_get("owner.phone")) && ok;
+    ok = nvs_put(h, "log_level", prsl_get("advanced.log_level")) && ok;
+    ok = nvs_put(h, "manifest_url", prsl_get("advanced.manifest_url")) && ok;
+    ok = nvs_put(h, "level", prsl_get("demo.level")) && ok;
+    ok = nvs_put(h, "text", prsl_get("demo.text")) && ok;
+    ok = nvs_put_bool(h, "change", "demo.change") && ok;
+
+    esp_err_t commit = ok ? nvs_commit(h) : ESP_FAIL;
+    nvs_close(h);
+    if (ok && commit == ESP_OK && wrote_pass) g_pass_pending = false;
+    return ok && commit == ESP_OK;
+}
+
+/* Return true when a value actually changed, so on_set marks dirty only for
+ * real edits (a Save body includes unchanged fields too). */
+static bool set_str_changed(const char *path, const char *value) {
+    const char *old = prsl_get(path);
+    if (old && !strcmp(old, value)) return false;
+    prsl_set_str(path, value);
+    return true;
+}
+
+static bool set_int_changed(const char *path, int value) {
+    int old = 0;
+    if (prsl_get_int(path, &old) == ESP_OK && old == value) return false;
+    prsl_set_int(path, value);
+    return true;
+}
+
+static bool set_bool_changed(const char *path, bool value) {
+    bool old = false;
+    if (prsl_get_bool(path, &old) == ESP_OK && old == value) return false;
+    prsl_set_bool(path, value);
+    return true;
+}
+
+/* Reject pins reserved for SPI flash (6-11), boot strapping (0/12/15), and
+ * anything outside the classic ESP32 GPIO range. Pin 2 is allowed because most
+ * devkits wire the onboard LED there. */
+static bool valid_pin(double v, int *out) {
+    if (!(v >= 0 && v <= PIN_MAX)) return false;
+    int p = (int)v;
+    if (v != (double)p || p == 0 || (p >= 6 && p <= 11) || p == 12 || p == 15)
+        return false;
+    *out = p;
+    return true;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  DEMO INTERNALS — LED DRIVER
+ *  Mono PWM via LEDC and RGB WS2812 via RMT; both share led_apply().
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Convert one hex digit (0-15); invalid characters become 0. */
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return (c >= 'A' && c <= 'F') ? c - 'A' + 10 : 0;
+}
+
+/* neopixelWrite() keeps a static RMT handle on its first pin, so changing the
+ * RGB pin at runtime would keep driving the old pin. This tiny core-RMT helper
+ * deinitializes/reinitializes when the pin changes; timing matches WS2812. */
+static void rgb_write(int pin, uint8_t r, uint8_t g, uint8_t b) {
+    if (g_rgb_rmt && g_rgb_rmt_pin != pin) {
+        rmtDeinit(g_rgb_rmt);
+        g_rgb_rmt = NULL;
+        g_rgb_rmt_pin = -1;
+    }
+    if (!g_rgb_rmt) {
+        g_rgb_rmt = rmtInit(pin, RMT_TX_MODE, RMT_MEM_64);
+        if (!g_rgb_rmt) return;
+        rmtSetTick(g_rgb_rmt, 100);
+        g_rgb_rmt_pin = pin;
+    }
+    /* 24 bits GRB: each bit is a high pulse (8 or 4 ticks) then a low pulse. */
+    rmt_data_t d[24];
+    uint8_t c[3] = {g, r, b};
+    for (int i = 0; i < 24; i++) {
+        bool one = (c[i / 8] & (1 << (7 - (i % 8)))) != 0;
+        d[i].level0 = 1;
+        d[i].duration0 = one ? 8 : 4;
+        d[i].level1 = 0;
+        d[i].duration1 = one ? 4 : 8;
+    }
+    rmtWriteBlocking(g_rgb_rmt, d, 24);
+}
+
+/* Turn the RGB driver off and release its RMT channel. */
+static void rgb_stop(void) {
+    if (!g_rgb_rmt) return;
+    rgb_write(g_rgb_rmt_pin, 0, 0, 0);
+    rmtDeinit(g_rgb_rmt);
+    g_rgb_rmt = NULL;
+    g_rgb_rmt_pin = -1;
+}
+
+/* Stop whichever LED driver is currently attached. */
+static void led_detach(void) {
+    if (g_led_driver == 1) {
+        ledcWrite(LED_PWM_CHANNEL, 0);
+        ledcDetachPin(g_led_pin);
+    } else if (g_led_driver == 2) {
+        rgb_stop();
+    }
+    g_led_driver = 0;
+    g_led_pin = -1;
+}
+
+/* Shared apply helper for both outputs and blink ticks. It reads the current
+ * store values, switches drivers/pins if needed, and writes the LED. */
+static void led_apply(void) {
+    const char *out = prsl_get("led.output");
+    bool mono = !out || strcmp(out, "rgb") != 0;
+
+    int mono_pin = DEF_MONO_PIN;
+    int rgb_pin = DEF_RGB_PIN;
+    int bright = DEF_BRIGHTNESS;
+    bool enabled = true;
+    prsl_get_int("led.mono_pin", &mono_pin);
+    prsl_get_int("led.rgb_pin", &rgb_pin);
+    prsl_get_int("led.brightness", &bright);
+    prsl_get_bool("led.enabled", &enabled);
+
+    const char *mode = prsl_get("led.mode");
+    bool blink = mode && !strcmp(mode, "blink");
+    bool on = enabled && !(blink && g_blink_off);
+
+    int want_driver = mono ? 1 : 2;
+    int want_pin = mono ? mono_pin : rgb_pin;
+    if (g_led_driver && (g_led_driver != want_driver || g_led_pin != want_pin))
+        led_detach();
+
+    if (mono) {
+        if (g_led_driver != 1) {
+            ledcSetup(LED_PWM_CHANNEL, LED_PWM_FREQ, LED_PWM_BITS);
+            ledcAttachPin(mono_pin, LED_PWM_CHANNEL);
+            g_led_driver = 1;
+            g_led_pin = mono_pin;
+        }
+        ledcWrite(LED_PWM_CHANNEL, on ? (uint32_t)bright : 0);
+        return;
+    }
+
+    if (g_led_driver != 2) {
+        g_led_driver = 2;
+        g_led_pin = rgb_pin;
+    }
+    if (!on) {
+        rgb_write(rgb_pin, 0, 0, 0);
+        return;
+    }
+
+    /* Parse #rrggbb and scale each channel by brightness/255. */
+    char color[8];
+    const char *c = prsl_get("led.color");
+    snprintf(color, sizeof color, "%s", c ? c : DEF_COLOR);
+    int r = 0, g = 0, b = 0;
+    if (strlen(color) == 7 && color[0] == '#') {
+        r = hex_nibble(color[1]) * 16 + hex_nibble(color[2]);
+        g = hex_nibble(color[3]) * 16 + hex_nibble(color[4]);
+        b = hex_nibble(color[5]) * 16 + hex_nibble(color[6]);
+    }
+    rgb_write(rgb_pin, r * bright / 255, g * bright / 255, b * bright / 255);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  DEMO INTERNALS — WI-FI STATE MACHINE
+ *  The AP stays up; joins happen at boot and Save, with three retries.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Keep the last disconnect reason from the Wi-Fi event task; the main loop
  * turns it into the user-facing "Failed: password/not found/timeout" text. */
@@ -985,7 +1284,9 @@ static void wifi_loop(void) {
     }
 }
 
-/* ── Status rows ───────────────────────────────────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  DEMO INTERNALS — STATUS ROWS
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Refresh the changing Device rows: uptime, free heap, Wi-Fi state, Home IP,
  * and RSSI (0 while not joined). Hardware identity is set once in init. */
@@ -1022,163 +1323,10 @@ static void init_status_fields(void) {
     update_status_fields();
 }
 
-/* ── Save / Reset / Reboot callbacks ───────────────────────── */
-
-/* Save is the persistence transaction:
- *   1. clear the one-shot Demo checkbox and any stale deferred dirty push;
- *   2. write settings/credentials to NVS (the saved snapshot);
- *   3. write /notes.txt only if it changed;
- *   4. emit messages and echo owner/manifest fields on serial;
- *   5. if Demo "Simulate server change" was checked, change Owner email AFTER
- *      the snapshot, push it once the Save HTTP response has flushed, and stay
- *      dirty so Save remains available; Reset restores the snapshot;
- *   6. schedule a Wi-Fi join if the credentials changed or the last attempt
- *      failed.
- */
-static esp_err_t on_save(void) {
-    /* A newer Save supersedes an older Demo dirty push still waiting in loop. */
-    g_demo_dirty_pending = false;
-    g_demo_dirty_at = 0;
-
-    bool simulate = false;
-    prsl_get_bool("demo.change", &simulate);
-    if (simulate) prsl_set_bool("demo.change", false);   /* before snapshot */
-
-    char ssid[SSID_MAX + 1];
-    const char *ps = prsl_get("wifi.ssid");
-    snprintf(ssid, sizeof ssid, "%s", ps ? ps : "");
-    bool clear_wifi = ssid[0] == '\0';
-    bool wifi_changed = strcmp(ssid, g_saved_ssid) != 0 ||
-                        strcmp(g_pass, g_saved_pass) != 0;
-
-    if (clear_wifi) {
-        /* Empty SSID is the UI equivalent of serial "forget". */
-        cancel_join();
-        WiFi.disconnect(false, false);
-        g_pass[0] = '\0';
-        g_pass_set = g_pass_pending = false;
-        prsl_set_str("wifi.password", "");
-        wifi_status(WIFI_IDLE, "Idle", "—");
-    }
-
-    if (!nvs_save_all(clear_wifi)) {
-        log_line(LOG_ERROR, "Save failed: NVS");
-        return ESP_FAIL;
-    }
-
-    const char *contents = prsl_get("file.contents");
-    if (!contents) contents = "";
-    if (!g_note_exists || strcmp(contents, g_saved_note) != 0) {
-        if (strlen(contents) > FILE_MAX || !write_note_to_fs(contents)) {
-            log_line(LOG_ERROR, "Save failed: /notes.txt");
-            return ESP_FAIL;
-        }
-        Serial.printf("Saved /notes.txt (%u bytes)\n", (unsigned)strlen(contents));
-    }
-    prsl_set_str("file.notes", "notes.txt");
-
-    if (clear_wifi) {
-        g_saved_ssid[0] = '\0';
-        g_saved_pass[0] = '\0';
-    } else {
-        snprintf(g_saved_ssid, sizeof g_saved_ssid, "%s", ssid);
-        snprintf(g_saved_pass, sizeof g_saved_pass, "%s", g_pass);
-    }
-
-    /* Echo the stored-only Owner/Manifest fields on serial as documented. */
-    char email[EMAIL_MAX + 1], phone[PHONE_MAX + 1], manifest[URL_MAX + 1];
-    const char *v = prsl_get("owner.email");
-    snprintf(email, sizeof email, "%s", v ? v : "");
-    v = prsl_get("owner.phone");
-    snprintf(phone, sizeof phone, "%s", v ? v : "");
-    v = prsl_get("advanced.manifest_url");
-    snprintf(manifest, sizeof manifest, "%s", v ? v : "");
-    prsl_message(PRSL_MSG_INFO, "Saved 18 settings");
-    Serial.printf("Saved 18 settings | email=%s phone=%s manifest=%s\n",
-                  email, phone, manifest);
-
-    if (clear_wifi) {
-        prsl_message(PRSL_MSG_INFO, "Wi-Fi cleared");
-        log_line(LOG_INFO, "Wi-Fi cleared");
-    }
-
-    /* Demo -> Message level: emit on every Save while a level is selected.
-     * The level itself stays selected; the user chooses None to stop. */
-    char level[8], text[PRSL_MSG_MAX + 1];
-    v = prsl_get("demo.level");
-    snprintf(level, sizeof level, "%s", v ? v : "none");
-    v = prsl_get("demo.text");
-    snprintf(text, sizeof text, "%s", v ? v : "");
-    if (strcmp(level, "none") && text[0]) {
-        prsl_msg_level_t lvl = !strcmp(level, "warning") ? PRSL_MSG_WARNING :
-                               !strcmp(level, "error") ? PRSL_MSG_ERROR :
-                               PRSL_MSG_INFO;
-        prsl_message(lvl, text);
-    }
-
-    if (simulate) {
-        /* Change Owner email only AFTER the NVS snapshot above, so Reset can
-         * restore the old email and unchecked checkbox. */
-        g_change_count++;
-        char changed[32];
-        snprintf(changed, sizeof changed, "changed%d@example.com", g_change_count);
-        prsl_set_str("owner.email", changed);
-        prsl_message(PRSL_MSG_INFO, "Simulated a server change to Owner email");
-        Serial.printf("Simulated server change: owner.email=%s\n", changed);
-
-        /* Parasol clears dirty after on_save returns, then pushes settings and
-         * sends HTTP 200. Push the simulated email as dirty again from loop()
-         * once the response has flushed, so Apply server leaves Save visible. */
-        g_demo_dirty_at = millis() + DEMO_DIRTY_DELAY_MS;
-        g_demo_dirty_pending = true;
-    }
-
-    if (!clear_wifi) {
-        if (!(g_pass_set && strlen(g_pass) >= PASS_MIN)) {
-            prsl_message(PRSL_MSG_WARNING, "Enter a Wi-Fi password");
-            log_line(LOG_WARN, "Wi-Fi not joined: password required");
-        } else if (wifi_changed || g_wifi_state == WIFI_FAILED) {
-            schedule_join(ssid, true);
-        }
-    }
-    return ESP_OK;
-}
-
-/* Reset is undo, not factory reset: discard the upload buffer, cancel pending
- * Wi-Fi work, reload NVS + /notes.txt, reapply the LED, and report the result. */
-static esp_err_t on_reset(void) {
-    g_demo_dirty_pending = false;
-    g_upload_len = 0;
-    cancel_join();
-    if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);
-    load_saved_wifi();
-    load_note_from_fs();
-    reload_store_from_nvs();
-
-    if (WiFi.status() == WL_CONNECTED && g_saved_ssid[0]) {
-        char ip[20];
-        snprintf(ip, sizeof ip, "%s", WiFi.localIP().toString().c_str());
-        wifi_status(WIFI_CONNECTED, "Connected", ip);
-    } else {
-        wifi_status(WIFI_IDLE, "Idle", "—");
-    }
-    led_apply();
-    prsl_message(PRSL_MSG_INFO,
-                 "Changes discarded — Reset is not a factory reset");
-    Serial.println("Reset: changes discarded (not a factory reset)");
-    return ESP_OK;
-}
-
-/* Schedule the reboot after the HTTP response has had time to flush; loop()
- * calls esp_restart(). Never call prsl_stop() from a callback. */
-static esp_err_t on_reboot(void) {
-    prsl_message(PRSL_MSG_INFO, "Rebooting…");
-    Serial.println("Rebooting…");
-    g_reboot_at = millis() + REBOOT_DELAY_MS;
-    return ESP_OK;
-}
-
-/* ── Serial console ────────────────────────────────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  DEMO INTERNALS — SERIAL CONSOLE
+ *  Line-based commands serviced from loop(); replies are never log-gated.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 static void print_help(void) {
     Serial.println("Commands: help | text <line> | msg <info|warning|error> <text>"
@@ -1352,99 +1500,9 @@ static void serial_loop(void) {
     }
 }
 
-/* ── Field registration (the UI schema) ────────────────────── */
-/* Options for select/radio fields (value, label pairs). */
-static const char *output_opts[][2] = {{"mono", "Mono"}, {"rgb", "RGB"}};
-static const char *mode_opts[][2] = {{"solid", "Solid"}, {"blink", "Blink"}};
-static const char *log_opts[][2] = {{"error", "Error"}, {"warn", "Warn"},
-                                    {"info", "Info"}, {"debug", "Debug"}};
-static const char *demo_level_opts[][2] = {{"none", "None"}, {"info", "Info"},
-                                           {"warning", "Warning"}, {"error", "Error"}};
-
-/* prsl_field_opts_t is positional to stay valid before C++20:
- *   { is_status, on_get, on_set, help, attrs }
- * Status fields pass true and have no callbacks. Keep each registration call
- * on one line: scripts/check_demo_schema.py parses these lines against
- * test_server/demo_schema.json. */
-static const prsl_field_opts_t ssid_opts = {false, get_ssid, on_wifi_set, "Network name (1–32 characters)", "{'maxlength':32,'placeholder':'MyNetwork'}"};
-static const prsl_field_opts_t password_opts = {false, get_password, on_wifi_set, "8–63 characters; applied on blur and never shown again", "{'maxlength':64}"};
-static const prsl_field_opts_t auto_join_opts = {false, NULL, on_wifi_set, "Join the saved network at boot", NULL};
-static const prsl_field_opts_t output_opts_f = {false, get_output, on_led_set, "Mono PWM or an RGB (WS2812) pixel", NULL};
-static const prsl_field_opts_t mono_pin_opts = {false, NULL, on_led_set, "PWM pin when Output is Mono", "{'min':0,'max':33,'step':1}"};
-static const prsl_field_opts_t rgb_pin_opts = {false, NULL, on_led_set, "WS2812 data pin when Output is RGB", "{'min':0,'max':33,'step':1}"};
-static const prsl_field_opts_t brightness_opts = {false, NULL, on_led_set, "PWM duty, or the RGB scale", "{'min':0,'max':255,'step':1}"};
-static const prsl_field_opts_t color_opts = {false, get_color, on_led_set, "RGB output only", NULL};
-static const prsl_field_opts_t mode_opts_f = {false, get_mode, on_led_set, NULL, NULL};
-static const prsl_field_opts_t enabled_opts = {false, NULL, on_led_set, "Turn the LED on or off without changing its settings", NULL};
-/* prsl_file_opts_t is also positional:
- *   { on_get, on_upload, accept, max_size, idle_timeout_ms, help, attrs } */
-static const prsl_file_opts_t notes_opts = {get_notes_label, on_notes_upload, ".txt", FILE_MAX, UPLOAD_IDLE_MS, "Text file, up to 2 KB", NULL};
-static const prsl_field_opts_t contents_opts = {false, get_contents, on_misc_set, "Saved to /notes.txt on Save", "{'maxlength':2048}"};
-static const prsl_field_opts_t email_opts = {false, get_email, on_misc_set, "Optional; echoed by status", NULL};
-static const prsl_field_opts_t phone_opts = {false, get_phone, on_misc_set, "Optional; digits, spaces, +, -, ( )", "{'inputmode':'tel','pattern':'[0-9+()\\\\-]{7,20}','maxlength':20,'placeholder':'+1 555 0100'}"};
-static const prsl_field_opts_t log_level_opts = {false, get_log_level_s, on_misc_set, "Gates chatter", NULL};
-static const prsl_field_opts_t manifest_opts = {false, get_manifest, on_misc_set, "Optional; stored and echoed", NULL};
-static const prsl_field_opts_t demo_level_opts_f = {false, get_level, on_misc_set, "Send this message on Save; choose None to stop", NULL};
-static const prsl_field_opts_t demo_text_opts = {false, get_text, on_misc_set, "Shown in the status row", NULL};
-static const prsl_field_opts_t demo_change_opts = {false, NULL, on_misc_set, "On Save, changes Owner email once and resets this checkbox", NULL};
-static const prsl_field_opts_t status_opts = {true, NULL, NULL, NULL, NULL};
-static const prsl_field_opts_t uptime_opts = {true, NULL, NULL, "Refreshed every 3 seconds", NULL};
-
-/* Register groups first, then their fields. Order here defines UI order. */
-static void register_fields(void) {
-    /* Settings groups. */
-    prsl_add_group("wifi", "Wi-Fi");
-    prsl_add_group("led", "LED");
-    prsl_add_group("file", "File");
-    prsl_add_group("owner", "Owner");
-    prsl_add_group("advanced", "Advanced");
-    prsl_add_group("demo", "Demo");
-    /* Status group (read-only rows). */
-    prsl_add_group("device", "Device");
-
-    /* Wi-Fi. */
-    prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
-    prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
-    prsl_add_field(PRSL_CHECKBOX, "wifi", "auto_join", "Auto-join on boot", &auto_join_opts);
-
-    /* LED. */
-    prsl_add_field_opts(PRSL_SELECT, "led", "output", "Output", output_opts, 2, &output_opts_f);
-    prsl_add_field(PRSL_NUMBER, "led", "mono_pin", "Mono pin", &mono_pin_opts);
-    prsl_add_field(PRSL_NUMBER, "led", "rgb_pin", "RGB pin", &rgb_pin_opts);
-    prsl_add_field(PRSL_RANGE, "led", "brightness", "Brightness", &brightness_opts);
-    prsl_add_field(PRSL_COLOR, "led", "color", "Color", &color_opts);
-    prsl_add_field_opts(PRSL_RADIO, "led", "mode", "Mode", mode_opts, 2, &mode_opts_f);
-    prsl_add_field(PRSL_SWITCH, "led", "enabled", "Enabled", &enabled_opts);
-
-    /* File: read-only label + editable textarea. */
-    prsl_add_file_field("file", "notes", "Notes", &notes_opts);
-    prsl_add_field(PRSL_TEXTAREA, "file", "contents", "Contents", &contents_opts);
-
-    /* Owner: stored/echoed only. */
-    prsl_add_field(PRSL_EMAIL, "owner", "email", "Email", &email_opts);
-    prsl_add_field(PRSL_TEL, "owner", "phone", "Phone", &phone_opts);
-
-    /* Advanced: log level + stored/echoed manifest URL. */
-    prsl_add_field_opts(PRSL_SELECT, "advanced", "log_level", "Log level", log_opts, 4, &log_level_opts);
-    prsl_add_field(PRSL_URL, "advanced", "manifest_url", "Manifest URL", &manifest_opts);
-
-    /* Demo controls for manual review of messages/server changes. */
-    prsl_add_field_opts(PRSL_RADIO, "demo", "level", "Message level", demo_level_opts, 4, &demo_level_opts_f);
-    prsl_add_field(PRSL_TEXT, "demo", "text", "Message text", &demo_text_opts);
-    prsl_add_field(PRSL_CHECKBOX, "demo", "change", "Simulate server change", &demo_change_opts);
-
-    /* Device status rows (is_status = true via status_opts/uptime_opts). */
-    prsl_add_field(PRSL_TEXT, "device", "chip", "Chip", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "mac", "MAC", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "uptime", "Uptime", &uptime_opts);
-    prsl_add_field(PRSL_TEXT, "device", "heap", "Free heap", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "ap_ip", "AP IP", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "home_ip", "Home IP", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "wifi", "Wi-Fi", &status_opts);
-    prsl_add_field(PRSL_NUMBER, "device", "rssi", "RSSI", &status_opts);
-}
-
-/* ── Setup and loop ────────────────────────────────────────── */
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  ENTRY POINTS — AP CREDENTIALS, setup(), loop()
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Management AP: SSID includes the last two MAC bytes so boards can coexist;
  * the WPA2 passphrase is generated once and stored in NVS. */

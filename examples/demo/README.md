@@ -137,10 +137,11 @@ is [`docs/release/0.11-hardware.md`](../../docs/release/0.11-hardware.md).
 
 ## Adapting it
 
-`src/main.cpp` is grouped in reading order: configuration and state, small
-helpers, field getters/setters, LED and upload handlers, Wi-Fi/status logic,
-Save/Reset/Reboot callbacks, serial console, field registration, then
-`setup()`/`loop()`. Each section starts with a comment explaining its role.
+`src/main.cpp` puts the Parasol-facing code first so it is easy to see how the
+library is wired: field getters/setters, upload and Save/Reset/Reboot callbacks,
+then schema registration. Demo-specific internals (storage helpers, LED, Wi-Fi,
+status rows, serial console) follow below, with `setup()`/`loop()` at the end.
+Each section starts with a commented header explaining its role.
 
 - Register every group and field **before** `prsl_init()`; one registration
   call per line keeps `scripts/check_demo_schema.py` able to guard the schema.
