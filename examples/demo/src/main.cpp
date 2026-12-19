@@ -781,6 +781,13 @@ static esp_err_t on_misc_set(const char *group_id, const char *key,
  * once). Return ESP_OK on success or an error to reject (write a reason into
  * u->err/u->status where useful).
  *
+ * Note on validation: notes_opts below already declares accept = ".txt" and
+ * max_size = FILE_MAX, which Parasol enforces before calling META and while
+ * receiving chunks. The explicit checks in on_notes_upload() are therefore
+ * defensive/demonstrative; a project can also add content rules that
+ * accept/max_size cannot express by rejecting from META/CHUNK/END with an
+ * error (Parasol guarantees one ABORT for cleanup).
+ *
  * on_notes_upload() is the Parasol upload callback; prsl_set_*, prsl_push,
  * and prsl_message are Parasol APIs. ends_with_txt() is our local helper just
  * below. write_note_to_fs() (called later by on_save) is a local LittleFS
@@ -804,6 +811,8 @@ static bool ends_with_txt(const char *name) {
 static esp_err_t on_notes_upload(prsl_upload_t *u) {
     switch (u->event) {
     case PRSL_UPLOAD_META:
+        /* Parasol already checked .txt/size from notes_opts before META; this
+         * explicit check also documents the callback rejection path. */
         g_upload_len = 0;
         if (!ends_with_txt(u->name)) {
             snprintf(u->err, u->err_len, "Only .txt files");
@@ -817,6 +826,8 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
         break;
 
     case PRSL_UPLOAD_CHUNK:
+        /* Parasol enforces max_size per chunk; keep the RAM-buffer bound too
+         * so this callback stays safe if reused with different options. */
         if (u->len > FILE_MAX - g_upload_len) {
             snprintf(u->err, u->err_len, "File too large (max 2 KB)");
             u->status = 413;
