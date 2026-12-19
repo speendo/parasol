@@ -75,8 +75,10 @@
 /* Board-specific GPIO limit: classic ESP32 0-33, ESP32-S3 0-48. */
 #ifdef DEMO_TARGET_ESP32S3
 #define PIN_MAX                48
+#define PIN_INPUT_ATTR         "{'min':0,'max':48,'step':1}"
 #else
 #define PIN_MAX                33
+#define PIN_INPUT_ATTR         "{'min':0,'max':33,'step':1}"
 #endif
 #define BRIGHT_MAX             255
 #define PHONE_MAX              20
@@ -252,7 +254,9 @@ static esp_err_t on_notes_upload(prsl_upload_t *u);
  *  each field's options sit immediately above its registration call. They are
  *  `static const` to live for the whole program. platformio.ini selects
  *  `-std=gnu++2a`, so we can use named (designated) initializers instead of
- *  positional fields. Keep every prsl_add_* call on ONE line: the drift guard
+ *  positional fields. PIN_INPUT_ATTR matches the frozen classic max 33 in
+ *  demo_schema.json, or max 48 in the optional ESP32-S3 env (onboard RGB is
+ *  often GPIO48/38). Keep every prsl_add_* call on ONE line: the drift guard
  *  in scripts/check_demo_schema.py parses these lines against demo_schema.json.
  * ═══════════════════════════════════════════════════════════════════════════ */
 static void register_fields(void) {
@@ -307,7 +311,7 @@ static void register_fields(void) {
     static const prsl_field_opts_t mono_pin_opts = {
         .on_set = on_led_set,
         .help   = "PWM pin when Output is Mono",
-        .attrs  = "{'min':0,'max':33,'step':1}",
+        .attrs  = PIN_INPUT_ATTR,
     };
     prsl_add_field(PRSL_NUMBER, "led", "mono_pin", "Mono pin", &mono_pin_opts);
 
@@ -315,7 +319,7 @@ static void register_fields(void) {
     static const prsl_field_opts_t rgb_pin_opts = {
         .on_set = on_led_set,
         .help   = "WS2812 data pin when Output is RGB",
-        .attrs  = "{'min':0,'max':33,'step':1}",
+        .attrs  = PIN_INPUT_ATTR,
     };
     prsl_add_field(PRSL_NUMBER, "led", "rgb_pin", "RGB pin", &rgb_pin_opts);
 
