@@ -137,6 +137,11 @@ is [`docs/release/0.11-hardware.md`](../../docs/release/0.11-hardware.md).
 
 ## Adapting it
 
+`src/main.cpp` is grouped in reading order: configuration and state, small
+helpers, field getters/setters, LED and upload handlers, Wi-Fi/status logic,
+Save/Reset/Reboot callbacks, serial console, field registration, then
+`setup()`/`loop()`. Each section starts with a comment explaining its role.
+
 - Register every group and field **before** `prsl_init()`; one registration
   call per line keeps `scripts/check_demo_schema.py` able to guard the schema.
 - Status fields use `is_status = true` and `prsl_broadcast_status()`; status
