@@ -23,8 +23,8 @@
  *     prsl_stop() from loop() (see the serial "stop" test hook).
  *
  * Reading guide:
- *   TOP     Parasol-facing callbacks and schema registration — read these first
- *           to see how the library integrates with the demo.
+ *   TOP     Parasol-facing code — field registration first (the schema map),
+ *           then getters/setters, upload, and Save/Reset/Reboot callbacks.
  *   MIDDLE  Demo implementation details: storage, value checks, LED, Wi-Fi,
  *           status rows, and the serial console.
  *   BOTTOM  setup() and loop(), where Parasol is initialized and serviced.
@@ -200,8 +200,121 @@ static void cancel_join(void);
 static void schedule_join(const char *ssid, bool countdown);
 static void wifi_status(int state, const char *text, const char *ip);
 
+/* Field callbacks referenced by the schema registration below. */
+static const char *get_ssid(void);
+static const char *get_password(void);
+static const char *get_output(void);
+static const char *get_color(void);
+static const char *get_mode(void);
+static const char *get_email(void);
+static const char *get_phone(void);
+static const char *get_log_level_s(void);
+static const char *get_manifest(void);
+static const char *get_level(void);
+static const char *get_text(void);
+static const char *get_contents(void);
+static const char *get_notes_label(void);
+static esp_err_t on_wifi_set(const char *group_id, const char *key, const prsl_val_t *v);
+static esp_err_t on_led_set(const char *group_id, const char *key, const prsl_val_t *v);
+static esp_err_t on_misc_set(const char *group_id, const char *key, const prsl_val_t *v);
+static esp_err_t on_notes_upload(prsl_upload_t *u);
+
 /* ═══════════════════════════════════════════════════════════════════════════
- *  PARASOL PART 1 — FIELD GETTERS (on_get)
+ *  PARASOL PART 1 — FIELD REGISTRATION (the UI schema)
+ *  Groups first, then fields. Reading this gives the map of the whole demo:
+ *  every field, its label/help/attrs, and the callbacks that handle it.
+ *
+ *  Parasol's registration functions take a pointer to an options struct, so
+ *  each field's options sit immediately above its registration call. They are
+ *  `static const` to live for the whole program (C++11-safe positional
+ *  initializers). Keep every prsl_add_* call on ONE line: the drift guard in
+ *  scripts/check_demo_schema.py parses these lines against demo_schema.json.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+static void register_fields(void) {
+    /* Groups must all exist before any fields can be added. */
+    prsl_add_group("wifi", "Wi-Fi");
+    prsl_add_group("led", "LED");
+    prsl_add_group("file", "File");
+    prsl_add_group("owner", "Owner");
+    prsl_add_group("advanced", "Advanced");
+    prsl_add_group("demo", "Demo");
+    prsl_add_group("device", "Device");
+
+    /* prsl_field_opts_t is positional:
+     *   { is_status, on_get, on_set, help, attrs }
+     * Status fields pass true and have no callbacks. */
+
+    /* ── Wi-Fi ───────────────────────────────────────────────────────────── */
+    static const prsl_field_opts_t ssid_opts = {false, get_ssid, on_wifi_set, "Network name (1–32 characters)", "{'maxlength':32,'placeholder':'MyNetwork'}"};
+    prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
+    static const prsl_field_opts_t password_opts = {false, get_password, on_wifi_set, "8–63 characters; applied on blur and never shown again", "{'maxlength':64}"};
+    prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
+    static const prsl_field_opts_t auto_join_opts = {false, NULL, on_wifi_set, "Join the saved network at boot", NULL};
+    prsl_add_field(PRSL_CHECKBOX, "wifi", "auto_join", "Auto-join on boot", &auto_join_opts);
+
+    /* ── LED ─────────────────────────────────────────────────────────────── */
+    static const char *output_opts[][2] = {{"mono", "Mono"}, {"rgb", "RGB"}};
+    static const prsl_field_opts_t output_f_opts = {false, get_output, on_led_set, "Mono PWM or an RGB (WS2812) pixel", NULL};
+    prsl_add_field_opts(PRSL_SELECT, "led", "output", "Output", output_opts, 2, &output_f_opts);
+    static const prsl_field_opts_t mono_pin_opts = {false, NULL, on_led_set, "PWM pin when Output is Mono", "{'min':0,'max':33,'step':1}"};
+    prsl_add_field(PRSL_NUMBER, "led", "mono_pin", "Mono pin", &mono_pin_opts);
+    static const prsl_field_opts_t rgb_pin_opts = {false, NULL, on_led_set, "WS2812 data pin when Output is RGB", "{'min':0,'max':33,'step':1}"};
+    prsl_add_field(PRSL_NUMBER, "led", "rgb_pin", "RGB pin", &rgb_pin_opts);
+    static const prsl_field_opts_t brightness_opts = {false, NULL, on_led_set, "PWM duty, or the RGB scale", "{'min':0,'max':255,'step':1}"};
+    prsl_add_field(PRSL_RANGE, "led", "brightness", "Brightness", &brightness_opts);
+    static const prsl_field_opts_t color_opts = {false, get_color, on_led_set, "RGB output only", NULL};
+    prsl_add_field(PRSL_COLOR, "led", "color", "Color", &color_opts);
+    static const char *mode_opts[][2] = {{"solid", "Solid"}, {"blink", "Blink"}};
+    static const prsl_field_opts_t mode_f_opts = {false, get_mode, on_led_set, NULL, NULL};
+    prsl_add_field_opts(PRSL_RADIO, "led", "mode", "Mode", mode_opts, 2, &mode_f_opts);
+    static const prsl_field_opts_t enabled_opts = {false, NULL, on_led_set, "Turn the LED on or off without changing its settings", NULL};
+    prsl_add_field(PRSL_SWITCH, "led", "enabled", "Enabled", &enabled_opts);
+
+    /* ── File ────────────────────────────────────────────────────────────── */
+    /* prsl_file_opts_t is positional:
+     *   { on_get, on_upload, accept, max_size, idle_timeout_ms, help, attrs } */
+    static const prsl_file_opts_t notes_opts = {get_notes_label, on_notes_upload, ".txt", FILE_MAX, UPLOAD_IDLE_MS, "Text file, up to 2 KB", NULL};
+    prsl_add_file_field("file", "notes", "Notes", &notes_opts);
+    static const prsl_field_opts_t contents_opts = {false, get_contents, on_misc_set, "Saved to /notes.txt on Save", "{'maxlength':2048}"};
+    prsl_add_field(PRSL_TEXTAREA, "file", "contents", "Contents", &contents_opts);
+
+    /* ── Owner ───────────────────────────────────────────────────────────── */
+    static const prsl_field_opts_t email_opts = {false, get_email, on_misc_set, "Optional; echoed by status", NULL};
+    prsl_add_field(PRSL_EMAIL, "owner", "email", "Email", &email_opts);
+    static const prsl_field_opts_t phone_opts = {false, get_phone, on_misc_set, "Optional; digits, spaces, +, -, ( )", "{'inputmode':'tel','pattern':'[0-9+()\\\\-]{7,20}','maxlength':20,'placeholder':'+1 555 0100'}"};
+    prsl_add_field(PRSL_TEL, "owner", "phone", "Phone", &phone_opts);
+
+    /* ── Advanced ────────────────────────────────────────────────────────── */
+    static const char *log_opts[][2] = {{"error", "Error"}, {"warn", "Warn"}, {"info", "Info"}, {"debug", "Debug"}};
+    static const prsl_field_opts_t log_level_opts = {false, get_log_level_s, on_misc_set, "Gates chatter", NULL};
+    prsl_add_field_opts(PRSL_SELECT, "advanced", "log_level", "Log level", log_opts, 4, &log_level_opts);
+    static const prsl_field_opts_t manifest_opts = {false, get_manifest, on_misc_set, "Optional; stored and echoed", NULL};
+    prsl_add_field(PRSL_URL, "advanced", "manifest_url", "Manifest URL", &manifest_opts);
+
+    /* ── Demo ────────────────────────────────────────────────────────────── */
+    static const char *demo_level_opts[][2] = {{"none", "None"}, {"info", "Info"}, {"warning", "Warning"}, {"error", "Error"}};
+    static const prsl_field_opts_t demo_level_f_opts = {false, get_level, on_misc_set, "Send this message on Save; choose None to stop", NULL};
+    prsl_add_field_opts(PRSL_RADIO, "demo", "level", "Message level", demo_level_opts, 4, &demo_level_f_opts);
+    static const prsl_field_opts_t demo_text_opts = {false, get_text, on_misc_set, "Shown in the status row", NULL};
+    prsl_add_field(PRSL_TEXT, "demo", "text", "Message text", &demo_text_opts);
+    static const prsl_field_opts_t demo_change_opts = {false, NULL, on_misc_set, "On Save, changes Owner email once and resets this checkbox", NULL};
+    prsl_add_field(PRSL_CHECKBOX, "demo", "change", "Simulate server change", &demo_change_opts);
+
+    /* ── Device status ───────────────────────────────────────────────────── */
+    static const prsl_field_opts_t status_opts = {true, NULL, NULL, NULL, NULL};
+    prsl_add_field(PRSL_TEXT, "device", "chip", "Chip", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "mac", "MAC", &status_opts);
+    static const prsl_field_opts_t uptime_opts = {true, NULL, NULL, "Refreshed every 3 seconds", NULL};
+    prsl_add_field(PRSL_TEXT, "device", "uptime", "Uptime", &uptime_opts);
+    prsl_add_field(PRSL_TEXT, "device", "heap", "Free heap", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "ap_ip", "AP IP", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "home_ip", "Home IP", &status_opts);
+    prsl_add_field(PRSL_TEXT, "device", "wifi", "Wi-Fi", &status_opts);
+    prsl_add_field(PRSL_NUMBER, "device", "rssi", "RSSI", &status_opts);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  PARASOL PART 2 — FIELD GETTERS (on_get)
  *  Called at init and on Reset to load persisted values into the store.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -241,7 +354,7 @@ static void reload_store_from_nvs(void) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
- *  PARASOL PART 2 — FIELD SETTERS (on_set)
+ *  PARASOL PART 3 — FIELD SETTERS (on_set)
  *  Called when the browser applies a field change (on blur/change, or Save).
  * ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -472,7 +585,7 @@ static esp_err_t on_misc_set(const char *group_id, const char *key,
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
- *  PARASOL PART 3 — FILE UPLOAD CALLBACK (on_upload)
+ *  PARASOL PART 4 — FILE UPLOAD CALLBACK (on_upload)
  *  Uploads stay in RAM; Save writes /notes.txt to LittleFS.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -541,7 +654,7 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
- *  PARASOL PART 4 — SAVE / RESET / REBOOT CALLBACKS
+ *  PARASOL PART 5 — SAVE / RESET / REBOOT CALLBACKS
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /* Save is the persistence transaction:
@@ -696,101 +809,6 @@ static esp_err_t on_reboot(void) {
     Serial.println("Rebooting…");
     g_reboot_at = millis() + REBOOT_DELAY_MS;
     return ESP_OK;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
- *  PARASOL PART 5 — FIELD REGISTRATION (the UI schema)
- *  Groups first, then fields. Keep every registration call on ONE line:
- *  scripts/check_demo_schema.py parses these lines against demo_schema.json.
- * ═══════════════════════════════════════════════════════════════════════════ */
-
-/* Options for select/radio fields (value, label pairs). */
-static const char *output_opts[][2] = {{"mono", "Mono"}, {"rgb", "RGB"}};
-static const char *mode_opts[][2] = {{"solid", "Solid"}, {"blink", "Blink"}};
-static const char *log_opts[][2] = {{"error", "Error"}, {"warn", "Warn"},
-                                    {"info", "Info"}, {"debug", "Debug"}};
-static const char *demo_level_opts[][2] = {{"none", "None"}, {"info", "Info"},
-                                           {"warning", "Warning"}, {"error", "Error"}};
-
-/* prsl_field_opts_t is positional to stay valid before C++20:
- *   { is_status, on_get, on_set, help, attrs }
- * Status fields pass true and have no callbacks. */
-static const prsl_field_opts_t ssid_opts = {false, get_ssid, on_wifi_set, "Network name (1–32 characters)", "{'maxlength':32,'placeholder':'MyNetwork'}"};
-static const prsl_field_opts_t password_opts = {false, get_password, on_wifi_set, "8–63 characters; applied on blur and never shown again", "{'maxlength':64}"};
-static const prsl_field_opts_t auto_join_opts = {false, NULL, on_wifi_set, "Join the saved network at boot", NULL};
-static const prsl_field_opts_t output_opts_f = {false, get_output, on_led_set, "Mono PWM or an RGB (WS2812) pixel", NULL};
-static const prsl_field_opts_t mono_pin_opts = {false, NULL, on_led_set, "PWM pin when Output is Mono", "{'min':0,'max':33,'step':1}"};
-static const prsl_field_opts_t rgb_pin_opts = {false, NULL, on_led_set, "WS2812 data pin when Output is RGB", "{'min':0,'max':33,'step':1}"};
-static const prsl_field_opts_t brightness_opts = {false, NULL, on_led_set, "PWM duty, or the RGB scale", "{'min':0,'max':255,'step':1}"};
-static const prsl_field_opts_t color_opts = {false, get_color, on_led_set, "RGB output only", NULL};
-static const prsl_field_opts_t mode_opts_f = {false, get_mode, on_led_set, NULL, NULL};
-static const prsl_field_opts_t enabled_opts = {false, NULL, on_led_set, "Turn the LED on or off without changing its settings", NULL};
-/* prsl_file_opts_t is also positional:
- *   { on_get, on_upload, accept, max_size, idle_timeout_ms, help, attrs } */
-static const prsl_file_opts_t notes_opts = {get_notes_label, on_notes_upload, ".txt", FILE_MAX, UPLOAD_IDLE_MS, "Text file, up to 2 KB", NULL};
-static const prsl_field_opts_t contents_opts = {false, get_contents, on_misc_set, "Saved to /notes.txt on Save", "{'maxlength':2048}"};
-static const prsl_field_opts_t email_opts = {false, get_email, on_misc_set, "Optional; echoed by status", NULL};
-static const prsl_field_opts_t phone_opts = {false, get_phone, on_misc_set, "Optional; digits, spaces, +, -, ( )", "{'inputmode':'tel','pattern':'[0-9+()\\\\-]{7,20}','maxlength':20,'placeholder':'+1 555 0100'}"};
-static const prsl_field_opts_t log_level_opts = {false, get_log_level_s, on_misc_set, "Gates chatter", NULL};
-static const prsl_field_opts_t manifest_opts = {false, get_manifest, on_misc_set, "Optional; stored and echoed", NULL};
-static const prsl_field_opts_t demo_level_opts_f = {false, get_level, on_misc_set, "Send this message on Save; choose None to stop", NULL};
-static const prsl_field_opts_t demo_text_opts = {false, get_text, on_misc_set, "Shown in the status row", NULL};
-static const prsl_field_opts_t demo_change_opts = {false, NULL, on_misc_set, "On Save, changes Owner email once and resets this checkbox", NULL};
-static const prsl_field_opts_t status_opts = {true, NULL, NULL, NULL, NULL};
-static const prsl_field_opts_t uptime_opts = {true, NULL, NULL, "Refreshed every 3 seconds", NULL};
-
-/* Register groups first, then their fields. Order here defines UI order. */
-static void register_fields(void) {
-    /* Settings groups. */
-    prsl_add_group("wifi", "Wi-Fi");
-    prsl_add_group("led", "LED");
-    prsl_add_group("file", "File");
-    prsl_add_group("owner", "Owner");
-    prsl_add_group("advanced", "Advanced");
-    prsl_add_group("demo", "Demo");
-    /* Status group (read-only rows). */
-    prsl_add_group("device", "Device");
-
-    /* Wi-Fi. */
-    prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
-    prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
-    prsl_add_field(PRSL_CHECKBOX, "wifi", "auto_join", "Auto-join on boot", &auto_join_opts);
-
-    /* LED. */
-    prsl_add_field_opts(PRSL_SELECT, "led", "output", "Output", output_opts, 2, &output_opts_f);
-    prsl_add_field(PRSL_NUMBER, "led", "mono_pin", "Mono pin", &mono_pin_opts);
-    prsl_add_field(PRSL_NUMBER, "led", "rgb_pin", "RGB pin", &rgb_pin_opts);
-    prsl_add_field(PRSL_RANGE, "led", "brightness", "Brightness", &brightness_opts);
-    prsl_add_field(PRSL_COLOR, "led", "color", "Color", &color_opts);
-    prsl_add_field_opts(PRSL_RADIO, "led", "mode", "Mode", mode_opts, 2, &mode_opts_f);
-    prsl_add_field(PRSL_SWITCH, "led", "enabled", "Enabled", &enabled_opts);
-
-    /* File: read-only label + editable textarea. */
-    prsl_add_file_field("file", "notes", "Notes", &notes_opts);
-    prsl_add_field(PRSL_TEXTAREA, "file", "contents", "Contents", &contents_opts);
-
-    /* Owner: stored/echoed only. */
-    prsl_add_field(PRSL_EMAIL, "owner", "email", "Email", &email_opts);
-    prsl_add_field(PRSL_TEL, "owner", "phone", "Phone", &phone_opts);
-
-    /* Advanced: log level + stored/echoed manifest URL. */
-    prsl_add_field_opts(PRSL_SELECT, "advanced", "log_level", "Log level", log_opts, 4, &log_level_opts);
-    prsl_add_field(PRSL_URL, "advanced", "manifest_url", "Manifest URL", &manifest_opts);
-
-    /* Demo controls for manual review of messages/server changes. */
-    prsl_add_field_opts(PRSL_RADIO, "demo", "level", "Message level", demo_level_opts, 4, &demo_level_opts_f);
-    prsl_add_field(PRSL_TEXT, "demo", "text", "Message text", &demo_text_opts);
-    prsl_add_field(PRSL_CHECKBOX, "demo", "change", "Simulate server change", &demo_change_opts);
-
-    /* Device status rows (is_status = true via status_opts/uptime_opts). */
-    prsl_add_field(PRSL_TEXT, "device", "chip", "Chip", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "mac", "MAC", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "uptime", "Uptime", &uptime_opts);
-    prsl_add_field(PRSL_TEXT, "device", "heap", "Free heap", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "ap_ip", "AP IP", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "home_ip", "Home IP", &status_opts);
-    prsl_add_field(PRSL_TEXT, "device", "wifi", "Wi-Fi", &status_opts);
-    prsl_add_field(PRSL_NUMBER, "device", "rssi", "RSSI", &status_opts);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
