@@ -72,16 +72,26 @@
 #define SSID_MAX               32
 #define PASS_MIN               8
 #define PASS_MAX               63
+/* Board-specific GPIO limit: classic ESP32 0-33, ESP32-S3 0-48. */
+#ifdef DEMO_TARGET_ESP32S3
+#define PIN_MAX                48
+#else
 #define PIN_MAX                33
+#endif
 #define BRIGHT_MAX             255
 #define PHONE_MAX              20
 #define EMAIL_MAX              128
 #define URL_MAX                256
 #define DEFAULT_NOTE           "Hello from the demo note.\nEdit me and Save."
 
-/* LED defaults and PWM timing. */
+/* LED defaults and PWM timing. On an ESP32-S3 DevKitC-1 the onboard WS2812 is
+ * usually GPIO48; the classic ESP32 default is GPIO4. */
 #define DEF_MONO_PIN           2
+#ifdef DEMO_TARGET_ESP32S3
+#define DEF_RGB_PIN            48
+#else
 #define DEF_RGB_PIN            4
+#endif
 #define DEF_BRIGHTNESS         128
 #define DEF_COLOR              "#ff9500"
 #define LED_PWM_CHANNEL        0
@@ -1246,14 +1256,23 @@ static bool set_bool_changed(const char *path, bool value) {
     return true;
 }
 
-/* Local helper: reject pins reserved for SPI flash (6-11), boot strapping
- * (0/12/15), and anything outside the classic ESP32 GPIO range. Pin 2 is
- * allowed because most devkits wire the onboard LED there. */
+/* Local helper: board-specific GPIO safety check.
+ * Classic ESP32: reject boot strapping (0/12/15), SPI flash (6-11), and pins
+ * outside 0-33. ESP32-S3: reject boot strapping (0/3/45/46), USB D-/D+ (19/20),
+ * and flash/PSRAM/absent pins (22-37) outside 0-48. Pin 2 is allowed (onboard
+ * mono LED on classic devkits); S3 RGB defaults to GPIO48 (see config above). */
 static bool valid_pin(double v, int *out) {
     if (!(v >= 0 && v <= PIN_MAX)) return false;
     int p = (int)v;
-    if (v != (double)p || p == 0 || (p >= 6 && p <= 11) || p == 12 || p == 15)
+    if (v != (double)p) return false;
+#ifdef DEMO_TARGET_ESP32S3
+    if (p == 0 || p == 3 || p == 19 || p == 20 || (p >= 22 && p <= 37) ||
+        p == 45 || p == 46)
         return false;
+#else
+    if (p == 0 || (p >= 6 && p <= 11) || p == 12 || p == 15)
+        return false;
+#endif
     *out = p;
     return true;
 }

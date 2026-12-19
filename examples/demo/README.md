@@ -39,6 +39,20 @@ pio device monitor -b 115200
 `platformio.ini` links this checkout for development. For a tagged release,
 replace the `symlink://../..` dependency with the tarball URL shown in the file.
 
+The required target is `env:esp32dev` (classic ESP32 DevKit). There is also an
+optional `env:esp32s3` for an ESP32-S3 DevKitC-1 N16R8 (16 MB flash, 8 MB
+PSRAM, USB-Serial/JTAG) with an onboard RGB LED:
+
+```bash
+pio run -e esp32s3 -t upload
+pio device monitor -b 115200
+```
+
+The S3 environment sets the default RGB pin to GPIO48 (some boards wire the
+onboard pixel to GPIO38; change the RGB pin field if it stays dark) and applies
+ESP32-S3 pin-safety rules. The formal 0.11 hardware checklist still targets the
+classic ESP32.
+
 The first serial output is the boot banner: chip, MAC, AP SSID
 (`parasol-demo-XXXX`, where XXXX is the last two MAC bytes) and passphrase,
 plus the AP address `192.168.4.1`. Join that WPA2 network, open
