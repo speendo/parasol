@@ -421,11 +421,6 @@ static void register_fields(void) {
     prsl_add_field(PRSL_CHECKBOX, "demo", "change", "Simulate server change", &demo_change_opts);
 
     /* ── Device status ───────────────────────────────────────────────────── */
-    /* These rows are read-only: status_opts sets .is_status = true, which makes
-     * Parasol render them disabled. Their values are pushed from loop() with
-     * prsl_set_str/prsl_set_int + prsl_broadcast_status(); no on_get/on_set is
-     * needed. `status_opts` is our local struct, reused by all rows that have
-     * no extra help text (uptime defines its own copy to add help). */
 
     /* Chip */
     static const prsl_field_opts_t status_opts = {.is_status = true};
@@ -450,12 +445,10 @@ static void register_fields(void) {
     /* Home IP */
     prsl_add_field(PRSL_TEXT, "device", "home_ip", "Home IP", &status_opts);
 
-    /* Wi-Fi — status text such as "Idle", "Joining", "Connected", or
-     * "Failed: password"; reuses status_opts declared under Chip above. */
+    /* Wi-Fi */
     prsl_add_field(PRSL_TEXT, "device", "wifi", "Wi-Fi", &status_opts);
 
-    /* RSSI — signed number from WiFi.RSSI(), or 0 when not connected; same
-     * shared status_opts. */
+    /* RSSI */
     prsl_add_field(PRSL_NUMBER, "device", "rssi", "RSSI", &status_opts);
 }
 
