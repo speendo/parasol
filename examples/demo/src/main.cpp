@@ -29,6 +29,14 @@
  *           status rows, and the serial console.
  *   BOTTOM  setup() and loop(), where Parasol is initialized and serviced.
  *
+ * Naming note:
+ *   Functions defined in this file are demo helpers, even when they use an
+ *   nvs_* or wifi_* name. The vendor/library APIs keep their own names:
+ *   prsl_* is Parasol, nvs_* (nvs_open/nvs_get_str/nvs_set_str/nvs_commit/
+ *   nvs_close) is ESP-IDF NVS, WiFi.* and LittleFS.* are Arduino-ESP32 core,
+ *   and ledc_* / rmt_* are Arduino core helpers. Our local wrappers are
+ *   explicitly marked "Local helper" below.
+ *
  * See ../../API_REFERENCE.md for the full Parasol library contract.
  */
 #include "prsl.h"
@@ -180,9 +188,9 @@ static char g_console[CONSOLE_MAX];
 static size_t g_console_len;
 static bool g_console_long;
 
-/* Supporting helpers used by the Parasol callbacks below. Their definitions
- * live in the "Demo internals" part of the file; these prototypes let the
- * Parasol-facing code stay near the top for readability. */
+/* Local helper prototypes used by the Parasol callbacks below. Their
+ * definitions live in the "Demo internals" part of the file; these prototypes
+ * let the Parasol-facing code stay near the top for readability. */
 static void log_line(int level, const char *fmt, ...);
 static const char *nvs_get_or(const char *key, const char *def);
 static int parse_log_level(const char *s);
@@ -944,11 +952,14 @@ static esp_err_t on_reboot(void) {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — STORAGE AND SMALL HELPERS
- *  NVS/LittleFS access and format helpers used by the Parasol callbacks above.
+ *  These are local helpers for the Parasol callbacks above. They wrap the
+ *  ESP-IDF NVS API (nvs_open/nvs_get_str/nvs_set_str/nvs_commit/nvs_close) and
+ *  Arduino LittleFS API (LittleFS.open/File.readBytes/File.write). The nvs_*
+ *  names below are OUR helpers, not ESP-IDF library functions.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Print one serial log line. Warnings/errors always print; info/debug only
- * print when Advanced -> Log level allows them. */
+/* Local helper: print one serial log line through Serial. Warnings/errors
+ * always print; info/debug only print when Advanced -> Log level allows. */
 static void log_line(int level, const char *fmt, ...) {
     if (level > LOG_WARN && level > g_log_level) return;
     char buf[192];
@@ -959,7 +970,8 @@ static void log_line(int level, const char *fmt, ...) {
     Serial.println(buf);
 }
 
-/* Read one string key from our NVS namespace. */
+/* Local helper (ours, not ESP-IDF): read one string key from our NVS namespace
+ * using the ESP-IDF nvs_open/nvs_get_str/nvs_close API. */
 static bool nvs_read(const char *key, char *out, size_t out_sz) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) return false;
@@ -969,7 +981,8 @@ static bool nvs_read(const char *key, char *out, size_t out_sz) {
     return err == ESP_OK;
 }
 
-/* Write one string key (used only for the generated AP passphrase). */
+/* Local helper (ours, not ESP-IDF): write one string key and commit it.
+ * Used only for the generated AP passphrase. */
 static bool nvs_write_one(const char *key, const char *value) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
@@ -979,20 +992,24 @@ static bool nvs_write_one(const char *key, const char *value) {
     return err == ESP_OK;
 }
 
-/* Read a key into the shared getter buffer, falling back to a default. */
+/* Local helper (ours, not ESP-IDF): read a key into the shared getter buffer,
+ * falling back to a default when the key is missing. The returned pointer is
+ * valid until the next call; Parasol copies the string immediately. */
 static const char *nvs_get_or(const char *key, const char *def) {
     if (!nvs_read(key, g_get_buf, sizeof g_get_buf))
         snprintf(g_get_buf, sizeof g_get_buf, "%s", def);
     return g_get_buf;
 }
 
+/* Local helper: convert the persisted log-level string to our LOG_* enum. */
 static int parse_log_level(const char *s) {
     return !strcmp(s, "error") ? LOG_ERROR :
            !strcmp(s, "warn") ? LOG_WARN :
            !strcmp(s, "debug") ? LOG_DEBUG : LOG_INFO;
 }
 
-/* Load /notes.txt from LittleFS, or the sample note before the first save. */
+/* Local helper around LittleFS: load /notes.txt, or the sample note before the
+ * first save. */
 static void load_note_from_fs(void) {
     File f = LittleFS.open(NOTES_PATH, "r");
     if (!f) {
@@ -1005,7 +1022,8 @@ static void load_note_from_fs(void) {
     g_note_exists = true;
 }
 
-/* Commit a note to LittleFS. The caller validates the 2 KB limit first. */
+/* Local helper around LittleFS: commit a note. The caller validates the 2 KB
+ * limit first. */
 static bool write_note_to_fs(const char *text) {
     File f = LittleFS.open(NOTES_PATH, "w");
     if (!f) return false;
@@ -1018,7 +1036,7 @@ static bool write_note_to_fs(const char *text) {
     return true;
 }
 
-/* Load the Wi-Fi credentials previously committed to NVS. */
+/* Local helper: load the Wi-Fi credentials previously committed to NVS. */
 static void load_saved_wifi(void) {
     if (!nvs_read("ssid", g_saved_ssid, sizeof g_saved_ssid)) g_saved_ssid[0] = '\0';
     g_pass_set = nvs_read("password", g_pass, sizeof g_pass) && g_pass[0];
@@ -1027,16 +1045,19 @@ static void load_saved_wifi(void) {
     g_pass_pending = false;
 }
 
+/* Local helper (ours, not ESP-IDF): read an NVS text value as int or default. */
 static int nvs_int_or(const char *key, int def) {
     return nvs_read(key, g_get_buf, sizeof g_get_buf) ? atoi(g_get_buf) : def;
 }
 
+/* Local helper (ours, not ESP-IDF): read an NVS text value as bool or default. */
 static bool nvs_bool_or(const char *key, bool def) {
     return nvs_read(key, g_get_buf, sizeof g_get_buf) ? g_get_buf[0] == '1' : def;
 }
 
-/* Load typed fields (number/bool) directly; Parasol's on_get callbacks return
- * strings, and these fields need native JSON types for the browser widgets. */
+/* Local helper: load typed fields (number/bool) directly into the Parasol
+ * store. Parasol's on_get callbacks return strings, and these fields need
+ * native JSON types for the browser widgets. */
 static void load_typed_settings(void) {
     prsl_set_bool("wifi.auto_join", nvs_bool_or("auto_join", true));
     prsl_set_int("led.mono_pin", nvs_int_or("mono_pin", DEF_MONO_PIN));
@@ -1047,7 +1068,8 @@ static void load_typed_settings(void) {
     g_log_level = parse_log_level(nvs_get_or("log_level", "info"));
 }
 
-/* Helpers used while saving all settings in one NVS transaction. */
+/* Local helpers (ours, not ESP-IDF) used while saving all settings in one NVS
+ * transaction. They call the ESP-IDF nvs_set_str API. */
 static bool nvs_put(nvs_handle_t h, const char *key, const char *value) {
     return nvs_set_str(h, key, value ? value : "") == ESP_OK;
 }
@@ -1066,9 +1088,9 @@ static bool nvs_put_bool(nvs_handle_t h, const char *key, const char *path) {
     return nvs_put(h, key, v ? "1" : "0");
 }
 
-/* Persist every settings field (except /notes.txt, which lives in LittleFS)
- * in one NVS open/commit. clear_wifi removes the saved network; the real Wi-Fi
- * password is written only when on_set captured a new one. */
+/* Local helper: persist every settings field (except /notes.txt, which lives
+ * in LittleFS) in one NVS open/commit. clear_wifi removes the saved network;
+ * the real Wi-Fi password is written only when on_set captured a new one. */
 static bool nvs_save_all(bool clear_wifi) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
@@ -1110,8 +1132,8 @@ static bool nvs_save_all(bool clear_wifi) {
     return ok && commit == ESP_OK;
 }
 
-/* Return true when a value actually changed, so on_set marks dirty only for
- * real edits (a Save body includes unchanged fields too). */
+/* Local helpers: return true when a value actually changed, so on_set marks
+ * dirty only for real edits (a Save body includes unchanged fields too). */
 static bool set_str_changed(const char *path, const char *value) {
     const char *old = prsl_get(path);
     if (old && !strcmp(old, value)) return false;
@@ -1133,9 +1155,9 @@ static bool set_bool_changed(const char *path, bool value) {
     return true;
 }
 
-/* Reject pins reserved for SPI flash (6-11), boot strapping (0/12/15), and
- * anything outside the classic ESP32 GPIO range. Pin 2 is allowed because most
- * devkits wire the onboard LED there. */
+/* Local helper: reject pins reserved for SPI flash (6-11), boot strapping
+ * (0/12/15), and anything outside the classic ESP32 GPIO range. Pin 2 is
+ * allowed because most devkits wire the onboard LED there. */
 static bool valid_pin(double v, int *out) {
     if (!(v >= 0 && v <= PIN_MAX)) return false;
     int p = (int)v;
@@ -1150,16 +1172,18 @@ static bool valid_pin(double v, int *out) {
  *  Mono PWM via LEDC and RGB WS2812 via RMT; both share led_apply().
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Convert one hex digit (0-15); invalid characters become 0. */
+/* Local helper: convert one hex digit (0-15); invalid characters become 0. */
 static int hex_nibble(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     return (c >= 'A' && c <= 'F') ? c - 'A' + 10 : 0;
 }
 
-/* neopixelWrite() keeps a static RMT handle on its first pin, so changing the
- * RGB pin at runtime would keep driving the old pin. This tiny core-RMT helper
- * deinitializes/reinitializes when the pin changes; timing matches WS2812. */
+/* Local helper using the Arduino core RMT API (rmtInit/rmtSetTick/
+ * rmtWriteBlocking/rmtDeinit). neopixelWrite() keeps a static RMT handle on its
+ * first pin, so changing the RGB pin at runtime would keep driving the old pin;
+ * this helper deinitializes/reinitializes when the pin changes. Timing matches
+ * WS2812. */
 static void rgb_write(int pin, uint8_t r, uint8_t g, uint8_t b) {
     if (g_rgb_rmt && g_rgb_rmt_pin != pin) {
         rmtDeinit(g_rgb_rmt);
@@ -1185,7 +1209,7 @@ static void rgb_write(int pin, uint8_t r, uint8_t g, uint8_t b) {
     rmtWriteBlocking(g_rgb_rmt, d, 24);
 }
 
-/* Turn the RGB driver off and release its RMT channel. */
+/* Local helper: turn the RGB driver off and release its RMT channel. */
 static void rgb_stop(void) {
     if (!g_rgb_rmt) return;
     rgb_write(g_rgb_rmt_pin, 0, 0, 0);
@@ -1194,7 +1218,7 @@ static void rgb_stop(void) {
     g_rgb_rmt_pin = -1;
 }
 
-/* Stop whichever LED driver is currently attached. */
+/* Local helper: stop whichever LED driver is currently attached. */
 static void led_detach(void) {
     if (g_led_driver == 1) {
         ledcWrite(LED_PWM_CHANNEL, 0);
@@ -1206,8 +1230,8 @@ static void led_detach(void) {
     g_led_pin = -1;
 }
 
-/* Shared apply helper for both outputs and blink ticks. It reads the current
- * store values, switches drivers/pins if needed, and writes the LED. */
+/* Local helper shared by both outputs and blink ticks. It reads current
+ * Parasol store values, switches drivers/pins if needed, and writes the LED. */
 static void led_apply(void) {
     const char *out = prsl_get("led.output");
     bool mono = !out || strcmp(out, "rgb") != 0;
@@ -1268,14 +1292,16 @@ static void led_apply(void) {
  *  The AP stays up; joins happen at boot and Save, with three retries.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Keep the last disconnect reason from the Wi-Fi event task; the main loop
- * turns it into the user-facing "Failed: password/not found/timeout" text. */
+/* Local helper registered with Arduino WiFi.onEvent: keep the last disconnect
+ * reason from the Wi-Fi event task. The main loop turns it into the user-facing
+ * "Failed: password/not found/timeout" text. */
 static void on_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
         g_disconnect_reason = info.wifi_sta_disconnected.reason;
 }
 
-/* Update the cached status text and ask loop() to broadcast the status rows. */
+/* Local state-machine helper: update cached status text and ask loop() to
+ * broadcast the status rows. */
 static void wifi_status(int state, const char *text, const char *ip) {
     g_wifi_state = state;
     snprintf(g_wifi_text, sizeof g_wifi_text, "%s", text);
@@ -1283,7 +1309,7 @@ static void wifi_status(int state, const char *text, const char *ip) {
     g_status_dirty = true;
 }
 
-/* Cancel any pending countdown or in-progress join attempt. */
+/* Local state-machine helper: cancel any pending countdown or join attempt. */
 static void cancel_join(void) {
     if (g_wifi_state == WIFI_COUNTDOWN || g_wifi_state == WIFI_JOINING ||
         g_wifi_state == WIFI_RETRY_WAIT)
@@ -1294,9 +1320,9 @@ static void cancel_join(void) {
     g_join_pass[0] = '\0';
 }
 
-/* Schedule a join. Save uses a 5-second countdown (with messages) so the HTTP
- * response and WebSocket ack can flush before the AP changes channel. Boot
- * uses a short quiet settle delay. */
+/* Local state-machine helper: schedule a join. Save uses a 5-second countdown
+ * (with messages) so the HTTP response and WebSocket ack can flush before the
+ * AP changes channel. Boot uses a short quiet settle delay. */
 static void schedule_join(const char *ssid, bool countdown) {
     cancel_join();
     snprintf(g_join_ssid, sizeof g_join_ssid, "%s", ssid);
@@ -1310,7 +1336,8 @@ static void schedule_join(const char *ssid, bool countdown) {
     wifi_status(WIFI_COUNTDOWN, "Joining", "—");
 }
 
-/* Start one join attempt. The AP stays up; WiFi.begin() may move its channel. */
+/* Local state-machine helper: start one join attempt via Arduino WiFi.begin().
+ * The AP stays up; WiFi.begin() may move its channel. */
 static void begin_join_attempt(void) {
     g_join_attempts++;
     WiFi.disconnect(false, false);
@@ -1322,8 +1349,8 @@ static void begin_join_attempt(void) {
              g_join_attempts, JOIN_RETRY_COUNT, g_join_ssid);
 }
 
-/* Translate the current Wi-Fi status/event reason into a short failure reason,
- * or return NULL while the attempt is still running. */
+/* Local state-machine helper: translate the current Arduino WiFi status/event
+ * reason into a short failure reason, or return NULL while still running. */
 static const char *take_wifi_fail(void) {
     wl_status_t st = WiFi.status();
     uint8_t r = g_disconnect_reason;
@@ -1359,7 +1386,8 @@ static const char *take_wifi_fail(void) {
     return NULL;
 }
 
-/* Advance the Wi-Fi state machine. Called on every loop() tick. */
+/* Local state-machine helper: advance Wi-Fi countdown/join/retry. Called on
+ * every loop() tick. */
 static void wifi_loop(void) {
     unsigned long now = millis();
 
@@ -1437,8 +1465,9 @@ static void wifi_loop(void) {
  *  DEMO INTERNALS — STATUS ROWS
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Refresh the changing Device rows: uptime, free heap, Wi-Fi state, Home IP,
- * and RSSI (0 while not joined). Hardware identity is set once in init. */
+/* Local helper: refresh the changing Device rows through Parasol's store:
+ * uptime, free heap, Wi-Fi state, Home IP, and RSSI (0 while not joined).
+ * Hardware identity is set once in init. */
 static void update_status_fields(void) {
     char up[24], heap[16];
     unsigned long s = millis() / 1000;
@@ -1456,7 +1485,7 @@ static void update_status_fields(void) {
     prsl_set_int("device.rssi", g_wifi_state == WIFI_CONNECTED ? WiFi.RSSI() : 0);
 }
 
-/* Set the fixed Device rows once at boot. */
+/* Local helper: set the fixed Device rows once at boot. */
 static void init_status_fields(void) {
     char chip[48], mac[18], ap_ip[20];
     uint8_t m[6];
@@ -1477,13 +1506,15 @@ static void init_status_fields(void) {
  *  Line-based commands serviced from loop(); replies are never log-gated.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
+/* Local serial-console helpers (ours; replies use Arduino Serial directly and
+ * are never gated by the log level). */
 static void print_help(void) {
     Serial.println("Commands: help | text <line> | msg <info|warning|error> <text>"
                    " | status | ap | forget | scan | stop");
 }
 
-/* Print current settings and status. Passwords are always masked; note text is
- * summarized by length to keep the console readable. */
+/* Local helper: print current settings/status. Passwords are always masked;
+ * note text is summarized by length to keep the console readable. */
 static void print_status(void) {
     static const char *const paths[] = {
         "wifi.ssid", "wifi.password", "led.output", "led.color", "led.mode",
@@ -1518,8 +1549,8 @@ static void print_status(void) {
     Serial.printf("file.contents=%u bytes\n", (unsigned)(c ? strlen(c) : 0));
 }
 
-/* Device-originated note change: write /notes.txt, reload the store, push, and
- * tell the user to apply the server value in the browser dialog. */
+/* Local helper: device-originated note change. Writes /notes.txt, updates the
+ * Parasol store, pushes, and tells the user to apply it in the browser dialog. */
 static void serial_text(const char *line) {
     if (prsl_is_uploading()) {
         Serial.println("Upload in progress");
@@ -1542,7 +1573,7 @@ static void serial_text(const char *line) {
     Serial.println("Saved /notes.txt and pushed the new contents");
 }
 
-/* msg <info|warning|error> <text> */
+/* Local helper for serial command: msg <info|warning|error> <text> */
 static void serial_msg(const char *args) {
     const char *sp = strchr(args, ' ');
     if (!sp) {
@@ -1567,7 +1598,7 @@ static void serial_msg(const char *args) {
                    ? "Message sent" : "Message failed");
 }
 
-/* Erase saved Wi-Fi credentials, disconnect STA, and stay AP-only. */
+/* Local helper: erase saved Wi-Fi credentials, disconnect STA, stay AP-only. */
 static void serial_forget(void) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
@@ -1588,8 +1619,8 @@ static void serial_forget(void) {
     Serial.println("Wi-Fi credentials forgotten; AP only");
 }
 
-/* One command per line; unknown commands print help. Replies are never gated
- * by the log level. */
+/* Local parser: one serial command per line; unknown commands print help.
+ * Replies are never gated by the log level. */
 static void serial_command(char *line) {
     while (*line == ' ') line++;
     if (!*line) return;
@@ -1626,7 +1657,7 @@ static void serial_command(char *line) {
     }
 }
 
-/* Accumulate serial characters until CR/LF, then dispatch one command. */
+/* Local helper: accumulate serial characters until CR/LF, then dispatch. */
 static void serial_loop(void) {
     while (Serial.available()) {
         char c = (char)Serial.read();
@@ -1653,8 +1684,9 @@ static void serial_loop(void) {
  *  ENTRY POINTS — AP CREDENTIALS, setup(), loop()
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Management AP: SSID includes the last two MAC bytes so boards can coexist;
- * the WPA2 passphrase is generated once and stored in NVS. */
+/* Local helper: build the management AP identity. SSID includes the last two
+ * MAC bytes so boards can coexist; the WPA2 passphrase is generated once and
+ * stored in NVS through our nvs_* wrappers. */
 static void init_ap_credentials(void) {
     uint8_t mac[6];
     WiFi.macAddress(mac);
@@ -1671,7 +1703,8 @@ static void init_ap_credentials(void) {
     nvs_write_one(NVS_KEY_AP, g_ap_pass);
 }
 
-/* Print the first serial output: identity, AP credentials, and addresses. */
+/* Local helper: print the first serial output — identity, AP credentials, and
+ * addresses. */
 static void print_banner(void) {
     uint8_t m[6];
     WiFi.macAddress(m);
