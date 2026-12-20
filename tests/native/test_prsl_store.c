@@ -481,6 +481,14 @@ static esp_err_t press_reentrant(void) {
     return ESP_OK;
 }
 
+static esp_err_t add_button_result;
+static esp_err_t press_adds_button(void) {
+    press_calls++;
+    prsl_button_opts_t o = { .on_press = press_ok };
+    add_button_result = prsl_store_add_button(&store, "led", "extra", "Extra", &o);
+    return ESP_OK;
+}
+
 void test_button_add_and_order(void) {
     TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_group(&store, "led", "LED"));
     prsl_field_t f = make_field("led", "pin", PRSL_NUMBER, false);
@@ -560,6 +568,33 @@ void test_button_press_failed_clears_running(void) {
     TEST_ASSERT_EQUAL(2, press_calls);
 }
 
+void test_button_press_survives_reentrant_add(void) {
+    prsl_store_add_group(&store, "led", "LED");
+    prsl_button_opts_t o = { .on_press = press_adds_button };
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_button(&store, "led", "blink", "Blink", &o));
+    /* Fill the initial 4-slot button array so the callback's add reallocates it. */
+    prsl_button_opts_t fill = { .on_press = press_ok };
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_button(&store, "led", "f1", "F1", &fill));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_button(&store, "led", "f2", "F2", &fill));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_button(&store, "led", "f3", "F3", &fill));
+    press_calls = 0;
+    add_button_result = ESP_FAIL;
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_OK,
+        prsl_store_press_button(&store, "led", "blink"));
+    TEST_ASSERT_EQUAL(1, press_calls);
+    TEST_ASSERT_EQUAL(ESP_OK, add_button_result);
+    TEST_ASSERT_NOT_NULL(prsl_store_find_button(&store, "led", "extra"));
+    prsl_button_t *b = prsl_store_find_button(&store, "led", "blink");
+    TEST_ASSERT_NOT_NULL(b);
+    TEST_ASSERT_FALSE(b->running);
+    /* The moved button must accept a second press instead of reporting BUSY. */
+    add_button_result = ESP_OK;
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_OK,
+        prsl_store_press_button(&store, "led", "blink"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, add_button_result);
+    TEST_ASSERT_EQUAL(2, press_calls);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_init_deinit);
@@ -611,5 +646,6 @@ int main(void) {
     RUN_TEST(test_button_press_states);
     RUN_TEST(test_button_press_reentrant_busy);
     RUN_TEST(test_button_press_failed_clears_running);
+    RUN_TEST(test_button_press_survives_reentrant_add);
     return UNITY_END();
 }

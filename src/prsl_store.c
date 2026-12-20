@@ -299,7 +299,14 @@ prsl_button_press_t prsl_store_press_button(prsl_store_t *store,
     xSemaphoreGiveRecursive(store->mutex);
     esp_err_t err = cb ? cb() : ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
-    b->running = false;
+    /* The callback may have grown/moved the button array; re-resolve before clearing. */
+    for (int i = 0; i < store->button_count; i++) {
+        if (strcmp(store->buttons[i].group_id, group_id) == 0 &&
+            strcmp(store->buttons[i].key, key) == 0) {
+            store->buttons[i].running = false;
+            break;
+        }
+    }
     xSemaphoreGiveRecursive(store->mutex);
     return err == ESP_OK ? PRSL_BUTTON_PRESS_OK : PRSL_BUTTON_PRESS_FAILED;
 }
