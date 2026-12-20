@@ -88,13 +88,11 @@ The demo example, test-server preview, and static showcase are 0.11 work:
 
 These are not code branches. They run after the code is feature-complete.
 
-- [ ] **Real-hardware verification.** OTA end-to-end, LittleFS/SD writes,
-  disconnect → `ABORT`, idle timeout, `prsl_stop()` mid-upload, real
-  save/reset. The session uses `examples/ota`, `examples/upload`,
-  `examples/basic`, plus the `stop` sketch in
-  `tests/hardware/stop_mid_upload`. Consider hardware/QEMU coverage in CI.
-- [ ] **Release checklist/docs.** The README migration note (`type:"error"` →
-  `type:"message"`) and install URLs that point at the real `v0.10.0` tag.
+- [-] **Real-hardware verification.** Superseded by 0.11.0. There is no
+  retroactive `v0.10.0` tag; install URLs point at `v0.11.0`.
+- [-] **Release checklist/docs.** Superseded by 0.11.0. There is no
+  retroactive `v0.10.0` tag; the README migration note is carried under 0.11
+  upgrade notes and install URLs point at `v0.11.0`.
 
 ## 0.11.0 gates
 
@@ -118,13 +116,33 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
   the Pages workflow, and the showcase Playwright tests are in place from the
   shared schema. One-time deployment setup: Settings → Pages → Source: GitHub
   Actions; deployment is pending until that is enabled on `main`.
-- [ ] **Stability promise.** Freeze the public API and wire format; document
-  semver and the deprecation policy.
-- [ ] **Distribution.** Publish to the PlatformIO Registry (`pio pkg pack`,
-  account); verify packaging excludes `tests/`, `.pio/`, and the venv;
-  document the Arduino IDE limitation (dependency graph).
-- [ ] **Presentation pass.** Nav divider and remaining visual polish; do it
-  with the docs pass, not as code work.
+- [x] **Stability promise.** Pre-1.0 policy documented in README: aims for
+  stability; wire/API changes only when needed and documented.
+- [x] **Distribution (GitHub release path).** GitHub release tarball/tag is the
+  0.11 install channel; README URLs point at `v0.11.0`. PlatformIO Registry
+  publishing/account setup, full Arduino IDE recipe, and expanded stability
+  essay move to 0.13.
+- [x] **Presentation pass.** Inline nav divider added; sticky top bar
+  deferred.
+
+## 0.12.0 gates
+
+- [ ] **Reviewed method reference.** Clear usage/reference docs for users and
+  agents.
+- [ ] **Agent skill file.** Skill describing how to use/adopt Parasol.
+
+## 0.13.0+ direction
+
+- GitHub landing page/positioning.
+- Keep PARASOL name; revisit/replace the outdated Pico.css word in the
+  expansion rather than renaming.
+- SVG parasol-mushroom logo with conducting traces.
+- Onboarding experiments (starter template, screenshots/GIF, example gallery,
+  versioned docs, migration guide).
+- PlatformIO Registry publishing/package verification, full Arduino IDE
+  recipe, expanded stability/semver essay.
+- Sticky top bar only if low-hanging; classic-ESP32 hardware session not
+  planned.
 
 ## Later (not scheduled)
 
@@ -228,7 +246,7 @@ Low priority. Do these opportunistically, not as release blockers.
   `tests/setup.js` clobbers `document.head` (test-only). Leave.
 - [ ] Busy-state test covers success but not failure-clearing. Add if touching
   that area; behavior is already correct.
-- [ ] Nav divider between logo row and links. Presentation pass.
+- [x] Nav divider between logo row and links. Presentation pass.
 
 ## Resolved / superseded (do not re-open)
 

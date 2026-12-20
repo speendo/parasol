@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+- Release: document the pre-1.0 stability policy, normalize “Wi-Fi” wording across defaults/docs, and add the inline navigation divider.
 - UI: replace archived Pico CSS 2.1.1 with the maintained Blades CSS Pico fork v3.1.4. Keep the `/pico.jade.min.css` path; add configurable `colors` in `parasol_config.json` with Jade defaults, plus semantic `--prsl-warning-color`/`--prsl-danger-color` tokens.
 - Client: replace the status bar and top server-change banner with a fixed footer status row (`[icon] [message] [×]`) using semantic `--prsl-info-color`/`--prsl-warning-color`/`--prsl-danger-color` level tokens and a plain-word live region. Server changes now open a native `<dialog>` with a live `Field | Yours | Server` table (password-masked, text-only cells), all-or-nothing Apply server / Keep mine actions, a Save gate (including programmatic Save), and no Escape/backdrop dismissal.
 - Client: same-tab uploads apply silently when the form is untouched (intermediate `_meta.uploading` broadcasts are ignored until the upload label changes); an edit during upload opens the dialog, and other tabs still get it.
