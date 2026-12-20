@@ -181,10 +181,19 @@ test('Reset cancels a pending countdown and restores the saved Wi-Fi state', asy
   await save.click()
   await expect(status).toContainText('Joining OtherNet in 5 s')
   await expect.poll(() => consoleLines.some(line => line.includes('Joining OtherNet in 5 s'))).toBe(true)
+  await expect(page.locator('#btn-reset')).toBeHidden()
+
+  // An unsaved local edit makes Save/Reset visible through the normal dirty path.
+  await page.locator('#owner summary').click()
+  await page.locator('[name="owner.email"]').fill('unsaved@example.com')
+  await page.locator('[name="owner.email"]').blur()
+  await expect(save).toBeVisible()
+  await expect(page.locator('#btn-reset')).toBeVisible()
   const beforeReset = consoleLines.length
 
   await page.locator('#btn-reset').click()
   await expect(status).toHaveText('Changes discarded — Reset is not a factory reset')
+  await expect(page.locator('[name="owner.email"]')).toHaveValue('')
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
   await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
 

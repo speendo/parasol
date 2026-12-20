@@ -78,11 +78,6 @@
     syncStatus();
     broadcastStatus();
     serial("Wi-Fi: Joining " + ssid);
-    joinTimers.push(setTimeout(function () {
-      if (token !== joinToken) return;
-      dirty = true;
-      broadcastSettings();
-    }, 0));
     broadcastMessage("info", "Joining " + ssid + " in 5 s…");
     for (var n = 4; n >= 1; n--) {
       (function (num, delay) {
