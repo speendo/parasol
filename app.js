@@ -509,7 +509,8 @@ var parasol = (function () {
         if (field.type !== 'select' && field.type !== 'radio') continue;
         var sField = sGroup[field.key];
         if (!(sField instanceof Array) || sField.length < 3 || !sField[2]) continue;
-        var options = sField[2].options;
+        var sOpts = sField[2];
+        var options = Object.prototype.hasOwnProperty.call(sOpts, 'options') ? sOpts.options : [];
         if (!validOptions(options)) continue;
         if (!field.opts) field.opts = {};
         if (sameOptions(field.opts.options, options)) continue;

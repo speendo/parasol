@@ -690,6 +690,69 @@ describe('ordered controls and buttons', () => {
     expect(document.querySelector('[name="st-network.link"]:checked').value).toBe('legacy')
   })
 
+  it('clears choices when a full snapshot omits options after reconnect', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'ap'
+        }],
+        pull: ['radio', 'Pull', {
+          options: [['up', 'Up'], ['down', 'Down']],
+          value: 'down'
+        }]
+      }
+    })
+    status({
+      network: {
+        label: 'Network',
+        state: ['select', 'State', {
+          options: [['ok', 'OK'], ['bad', 'Bad']],
+          value: 'legacy'
+        }],
+        link: ['radio', 'Link', {
+          options: [['up', 'Up'], ['down', 'Down']],
+          value: 'down'
+        }]
+      }
+    })
+    window.onWSClose()
+
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', { value: 'ap' }],
+        pull: ['radio', 'Pull', { value: 'down' }]
+      }
+    })
+    status({
+      network: {
+        label: 'Network',
+        state: ['select', 'State', { value: 'legacy' }],
+        link: ['radio', 'Link', { value: 'down' }]
+      }
+    })
+
+    var sel = document.querySelector('[name="wifi.mode"]')
+    expect(optionValues(sel)).toEqual(['ap'])
+    expect(sel.value).toBe('ap')
+    expect(window.__test.groups[0].fields[0].opts.options).toEqual([])
+    expect(radioValues('wifi.pull')).toEqual(['down'])
+    expect(document.querySelector('[name="wifi.pull"]:checked').value).toBe('down')
+    expect(window.__test.groups[0].fields[1].opts.options).toEqual([])
+
+    var statusSel = document.querySelector('[name="st-network.state"]')
+    expect(optionValues(statusSel)).toEqual(['legacy'])
+    expect(statusSel.value).toBe('legacy')
+    expect(statusSel.disabled).toBe(true)
+    expect(window.__test.statusGroups[0].fields[0].opts.options).toEqual([])
+    expect(radioValues('st-network.link')).toEqual(['down'])
+    expect(document.querySelector('[name="st-network.link"]:checked').value).toBe('down')
+    expect(document.querySelector('[name="st-network.link"]:checked').disabled).toBe(true)
+    expect(window.__test.statusGroups[0].fields[1].opts.options).toEqual([])
+  })
+
   it('handles options patches while an apply is in flight or the form is busy', () => {
     settings({
       wifi: {
