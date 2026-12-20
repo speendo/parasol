@@ -30,6 +30,8 @@ var parasol = (function () {
   var inFlight = {};
   var nextId = 1;
   var pending = {};
+  var buttonPending = {};
+  var buttonQueue = [];
   var ackTimeout = 5000;
   var recovering = {};
   var syncId = 0;
@@ -232,6 +234,94 @@ var parasol = (function () {
       return null;
     }
     return null;
+  }
+
+  /** Update a button element in place: label, classes, disabled, and help text. */
+  function syncButtonDom(groupId, button) {
+    var btn = document.getElementById('action-' + groupId + '.' + button.key);
+    if (!btn) return;
+    var opts = button.opts || {};
+    btn.textContent = button.label;
+    btn.className = buttonClasses(opts);
+    btn.disabled = opts.enabled === false;
+    var helperId = btn.id + '-helper';
+    var helper = document.getElementById(helperId);
+    if (opts.help) {
+      if (!helper) {
+        helper = document.createElement('small');
+        helper.id = helperId;
+        if (btn.parentNode) btn.parentNode.appendChild(helper);
+      }
+      helper.textContent = opts.help;
+      btn.setAttribute('aria-describedby', helperId);
+    } else {
+      if (helper && helper.parentNode) helper.parentNode.removeChild(helper);
+      btn.removeAttribute('aria-describedby');
+    }
+  }
+
+  /** Apply one `type: "button"` patch without touching field state. */
+  function applyButtonPatch(msg) {
+    var entry = msg.entry;
+    if (!(entry instanceof Array) || entry.length !== 3 || entry[0] !== 'button') return;
+    var button = findButton(msg.group, msg.key);
+    if (!button) return;
+    button.label = entry[1];
+    button.opts = entry[2] || {};
+    syncButtonDom(msg.group, button);
+  }
+
+  /** Refresh already-rendered buttons from a full settings payload. */
+  function syncButtons(data) {
+    for (var ci = 0; ci < groups.length; ci++) {
+      var grp = groups[ci];
+      var sGroup = data[grp.id];
+      if (!sGroup || !grp.buttons) continue;
+      for (var bi = 0; bi < grp.buttons.length; bi++) {
+        var button = grp.buttons[bi];
+        var entry = sGroup[button.key];
+        if (!(entry instanceof Array) || entry.length !== 3 || entry[0] !== 'button') continue;
+        button.label = entry[1];
+        button.opts = entry[2] || {};
+        syncButtonDom(grp.id, button);
+      }
+    }
+  }
+
+  /** True while any field apply is in flight or awaiting recovery. */
+  function hasUnsettledValues() {
+    for (var k in inFlight) { if (inFlight[k]) return true; }
+    for (var r in recovering) { return true; }
+    return false;
+  }
+
+  /** Invoke a button via HTTP, queueing until pending field values settle. */
+  function invokeButton(groupId, key) {
+    var button = findButton(groupId, key);
+    if (!button) return;
+    var opts = button.opts || {};
+    if (opts.enabled === false) return;
+    var id = groupId + '.' + key;
+    if (buttonPending[id]) return;
+    if (hasUnsettledValues()) {
+      for (var qi = 0; qi < buttonQueue.length; qi++) {
+        if (buttonQueue[qi].group === groupId && buttonQueue[qi].key === key) return;
+      }
+      buttonQueue.push({ group: groupId, key: key });
+      return;
+    }
+    var pendingMap = buttonPending;
+    pendingMap[id] = true;
+    postJSON('/api/button', { group: groupId, key: key }).then(function () {
+      delete pendingMap[id];
+    });
+  }
+
+  /** Invoke the first queued button once field values have settled. */
+  function flushButtonQueue() {
+    if (buttonQueue.length === 0 || hasUnsettledValues()) return;
+    var next = buttonQueue.shift();
+    invokeButton(next.group, next.key);
   }
 
   /**
@@ -511,6 +601,7 @@ var parasol = (function () {
     var msg = JSON.parse(event.data);
     if (msg.type === 'status') { processStatus(msg.data); return; }
     if (msg.type === 'message') { showMessage(msg.level, msg.message); return; }
+    if (msg.type === 'button') { applyButtonPatch(msg); return; }
     wsRetries = 0;
     if (msg.type === 'ack') { onAck(msg); return; }
     if (msg.type !== 'settings' && !msg._meta && !(typeof __DEV__ === 'undefined' || __DEV__)) return;
@@ -522,6 +613,7 @@ var parasol = (function () {
     var dirtyFlag = metaVal(msg, 'dirty', '_dirty') === true;
     dirty = dirtyFlag;
     updateMetaFlags(msg);
+    syncButtons(data);
 
     // The sync reply is the only message exempt from the drop-while-in-flight
     // guard: it must reach recovery and change detection even when another
@@ -554,6 +646,7 @@ var parasol = (function () {
       setBaseline();
       updateUI();
       configForm.removeAttribute('aria-busy');
+      flushButtonQueue();
       return;
     }
 
@@ -592,6 +685,7 @@ var parasol = (function () {
           dirty = metaVal(msg, 'dirty', '_dirty') === true;
           configForm.removeAttribute('aria-busy');
           updateUI();
+          flushButtonQueue();
           return;
         }
       }
@@ -621,6 +715,7 @@ var parasol = (function () {
 
     if (Object.keys(changedFields).length === 0) {
       configForm.removeAttribute('aria-busy');
+      flushButtonQueue();
       return;
     }
 
@@ -632,6 +727,7 @@ var parasol = (function () {
       resetInProgress = false;
       if (serverDialog.open) finishServerDialog();
       configForm.removeAttribute('aria-busy');
+      flushButtonQueue();
       return;
     }
 
@@ -672,6 +768,7 @@ var parasol = (function () {
       syncLS();
     }
     configForm.removeAttribute('aria-busy');
+    flushButtonQueue();
   }
 
   /**
@@ -797,6 +894,8 @@ var parasol = (function () {
   function resetCorrelation() {
     for (var k in pending) clearTimeout(pending[k].timer);
     pending = {};
+    buttonPending = {};
+    buttonQueue = [];
     nextId = 1;
     recovering = {};
     syncId = 0;
@@ -819,6 +918,7 @@ var parasol = (function () {
       recovering[key] = { sent: batch.sent[key], retried: batch.retried };
     }
     maybeSync();
+    flushButtonQueue();
   }
 
   /** Send one sync when nothing is pending and something is unreconciled. */
@@ -841,6 +941,7 @@ var parasol = (function () {
     syncId = 0;
     syncTimer = null;
     recovering = {};
+    flushButtonQueue();
   }
 
   /**
@@ -884,6 +985,7 @@ var parasol = (function () {
       lastSent[key] = avOf(key);
     }
     maybeSync();
+    flushButtonQueue();
   }
 
   function settle(id, msg) {
@@ -910,6 +1012,7 @@ var parasol = (function () {
     setBaseline();
     updateUI();
     maybeSync();
+    flushButtonQueue();
   }
 
   function onAck(msg) {
@@ -1791,6 +1894,9 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'inFlight', { get: function () { return inFlight; }, set: function (v) { inFlight = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'lastSent', { get: function () { return lastSent; }, set: function (v) { lastSent = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'pending', { get: function () { return pending; }, set: function (v) { pending = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'buttonPending', { get: function () { return buttonPending; }, set: function (v) { buttonPending = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'buttonQueue', { get: function () { return buttonQueue; }, set: function (v) { buttonQueue = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'flushButtonQueue', { value: flushButtonQueue, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'nextId', { get: function () { return nextId; }, set: function (v) { nextId = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'ackTimeout', { get: function () { return ackTimeout; }, set: function (v) { ackTimeout = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'recovering', { get: function () { return recovering; }, set: function (v) { recovering = v; }, enumerable: true, configurable: true });
