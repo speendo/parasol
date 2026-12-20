@@ -304,6 +304,225 @@ void test_build_payload_uploading_is_global(void) {
     prsl_store_deinit(&a); prsl_store_deinit(&b);
 }
 
+static esp_err_t on_press_spy(void) { return ESP_OK; }
+
+static void add_button(const char *group, const char *key, const char *label,
+                       const char *help, prsl_button_variant_t variant,
+                       bool outline, bool disabled) {
+    prsl_store_add_group(&store, group, NULL);
+    prsl_button_opts_t o = {0};
+    o.on_press = on_press_spy;
+    o.help = help;
+    o.variant = variant;
+    o.outline = outline;
+    o.disabled = disabled;
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      prsl_store_add_button(&store, group, key, label, &o));
+}
+
+static void assert_keys(cJSON *obj, const char **keys, int count) {
+    TEST_ASSERT_TRUE(cJSON_IsObject(obj));
+    int idx = 0;
+    for (cJSON *c = obj->child; c; c = c->next) {
+        TEST_ASSERT_LESS_THAN_INT(count, idx);
+        TEST_ASSERT_EQUAL_STRING(keys[idx], c->string);
+        idx++;
+    }
+    TEST_ASSERT_EQUAL_INT(count, idx);
+}
+
+void test_build_settings_ordered_controls(void) {
+    add_field("controls", "a", PRSL_TEXT, false, "A");
+    add_button("controls", "b", "Scan", "Find networks",
+               PRSL_BUTTON_SECONDARY, true, true);
+    add_field("controls", "c", PRSL_SWITCH, false, "on");
+    add_button("controls", "d", "Apply", NULL, PRSL_BUTTON_PRIMARY,
+               false, false);
+
+    cJSON *out = prsl_json_build_settings(&store);
+    cJSON *group = cJSON_GetObjectItem(out, "controls");
+    const char *expected[] = {"a", "b", "c", "d"};
+    assert_keys(group, expected, 4);
+
+    cJSON *b = cJSON_GetObjectItem(group, "b");
+    TEST_ASSERT_EQUAL_INT(3, cJSON_GetArraySize(b));
+    TEST_ASSERT_EQUAL_STRING("button", cJSON_GetStringValue(cJSON_GetArrayItem(b, 0)));
+    TEST_ASSERT_EQUAL_STRING("Scan", cJSON_GetStringValue(cJSON_GetArrayItem(b, 1)));
+    cJSON *bopts = cJSON_GetArrayItem(b, 2);
+    const char *bkeys[] = {"enabled", "variant", "outline", "help"};
+    assert_keys(bopts, bkeys, 4);
+    TEST_ASSERT_TRUE(cJSON_IsBool(cJSON_GetObjectItem(bopts, "enabled")));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItem(bopts, "enabled")));
+    TEST_ASSERT_EQUAL_STRING("secondary",
+                             cJSON_GetStringValue(cJSON_GetObjectItem(bopts, "variant")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(bopts, "outline")));
+    TEST_ASSERT_EQUAL_STRING("Find networks",
+                             cJSON_GetStringValue(cJSON_GetObjectItem(bopts, "help")));
+
+    cJSON *d = cJSON_GetObjectItem(group, "d");
+    TEST_ASSERT_EQUAL_INT(3, cJSON_GetArraySize(d));
+    TEST_ASSERT_EQUAL_STRING("button", cJSON_GetStringValue(cJSON_GetArrayItem(d, 0)));
+    TEST_ASSERT_EQUAL_STRING("Apply", cJSON_GetStringValue(cJSON_GetArrayItem(d, 1)));
+    cJSON *dopts = cJSON_GetArrayItem(d, 2);
+    const char *dkeys[] = {"enabled"};
+    assert_keys(dopts, dkeys, 1);
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(dopts, "enabled")));
+    cJSON_Delete(out);
+}
+
+void test_build_button_only_group(void) {
+    add_button("actions", "run", "Run", NULL, PRSL_BUTTON_PRIMARY,
+               false, false);
+
+    cJSON *settings = prsl_json_build_settings(&store);
+    cJSON *group = cJSON_GetObjectItem(settings, "actions");
+    TEST_ASSERT_NOT_NULL(group);
+    cJSON *entry = cJSON_GetObjectItem(group, "run");
+    TEST_ASSERT_TRUE(cJSON_IsArray(entry));
+    TEST_ASSERT_EQUAL_STRING("button", cJSON_GetStringValue(cJSON_GetArrayItem(entry, 0)));
+    TEST_ASSERT_EQUAL_STRING("Run", cJSON_GetStringValue(cJSON_GetArrayItem(entry, 1)));
+    cJSON_Delete(settings);
+
+    cJSON *status = prsl_json_build_status(&store);
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(status, "actions"));
+    cJSON_Delete(status);
+}
+
+void test_build_settings_and_status_filter_groups(void) {
+    add_field("settingsOnly", "s", PRSL_TEXT, false, "v");
+    add_field("statusOnly", "t", PRSL_TEXT, true, "v");
+    add_field("mixed", "u", PRSL_TEXT, true, "v");
+    add_button("mixed", "go", "Go", NULL, PRSL_BUTTON_PRIMARY,
+               false, false);
+
+    cJSON *settings = prsl_json_build_settings(&store);
+    TEST_ASSERT_NOT_NULL(cJSON_GetObjectItem(settings, "settingsOnly"));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(settings, "statusOnly"));
+    cJSON *smixed = cJSON_GetObjectItem(settings, "mixed");
+    TEST_ASSERT_NOT_NULL(smixed);
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(smixed, "u"));
+    TEST_ASSERT_NOT_NULL(cJSON_GetObjectItem(smixed, "go"));
+    cJSON_Delete(settings);
+
+    cJSON *status = prsl_json_build_status(&store);
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(status, "settingsOnly"));
+    TEST_ASSERT_NOT_NULL(cJSON_GetObjectItem(status, "statusOnly"));
+    cJSON *tmixed = cJSON_GetObjectItem(status, "mixed");
+    TEST_ASSERT_NOT_NULL(tmixed);
+    TEST_ASSERT_NOT_NULL(cJSON_GetObjectItem(tmixed, "u"));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(tmixed, "go"));
+    cJSON_Delete(status);
+}
+
+void test_build_settings_text_runtime_options(void) {
+    add_field("wifi", "ssid", PRSL_TEXT, false, "home");
+    const char *suggestions[][2] = {
+        {"home", "Home"},
+        {"office", "Office"},
+    };
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      prsl_store_set_field_options(&store, "wifi", "ssid",
+                                                   suggestions, 2));
+
+    cJSON *out = prsl_json_build_settings(&store);
+    cJSON *arr = cJSON_GetObjectItem(cJSON_GetObjectItem(out, "wifi"), "ssid");
+    cJSON *opts = cJSON_GetArrayItem(arr, 2);
+    cJSON *options = cJSON_GetObjectItem(opts, "options");
+    TEST_ASSERT_TRUE(cJSON_IsArray(options));
+    TEST_ASSERT_EQUAL_INT(2, cJSON_GetArraySize(options));
+    cJSON *first = cJSON_GetArrayItem(options, 0);
+    TEST_ASSERT_EQUAL_STRING("home", cJSON_GetStringValue(cJSON_GetArrayItem(first, 0)));
+    TEST_ASSERT_EQUAL_STRING("Home", cJSON_GetStringValue(cJSON_GetArrayItem(first, 1)));
+    cJSON_Delete(out);
+}
+
+void test_build_options_patch(void) {
+    add_field("wifi", "ssid", PRSL_TEXT, false, "home");
+    const char *suggestions[][2] = {
+        {"home", "Home"},
+        {"office", "Office"},
+    };
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      prsl_store_set_field_options(&store, "wifi", "ssid",
+                                                   suggestions, 2));
+
+    cJSON *patch = prsl_json_build_options_patch(&store, "wifi", "ssid");
+    TEST_ASSERT_NOT_NULL(patch);
+    const char *keys[] = {"type", "group", "key", "options"};
+    assert_keys(patch, keys, 4);
+    TEST_ASSERT_EQUAL_STRING("options", cJSON_GetStringValue(cJSON_GetObjectItem(patch, "type")));
+    TEST_ASSERT_EQUAL_STRING("wifi", cJSON_GetStringValue(cJSON_GetObjectItem(patch, "group")));
+    TEST_ASSERT_EQUAL_STRING("ssid", cJSON_GetStringValue(cJSON_GetObjectItem(patch, "key")));
+    cJSON *options = cJSON_GetObjectItem(patch, "options");
+    TEST_ASSERT_TRUE(cJSON_IsArray(options));
+    TEST_ASSERT_EQUAL_INT(2, cJSON_GetArraySize(options));
+    cJSON *second = cJSON_GetArrayItem(options, 1);
+    TEST_ASSERT_EQUAL_STRING("office", cJSON_GetStringValue(cJSON_GetArrayItem(second, 0)));
+    TEST_ASSERT_EQUAL_STRING("Office", cJSON_GetStringValue(cJSON_GetArrayItem(second, 1)));
+    cJSON_Delete(patch);
+
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      prsl_store_set_field_options(&store, "wifi", "ssid",
+                                                   NULL, 0));
+    patch = prsl_json_build_options_patch(&store, "wifi", "ssid");
+    TEST_ASSERT_NOT_NULL(patch);
+    options = cJSON_GetObjectItem(patch, "options");
+    TEST_ASSERT_TRUE(cJSON_IsArray(options));
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetArraySize(options));
+    cJSON_Delete(patch);
+
+    TEST_ASSERT_NULL(prsl_json_build_options_patch(&store, "wifi", "missing"));
+}
+
+void test_build_button_patch(void) {
+    add_button("wifi", "scan", "Scan", NULL, PRSL_BUTTON_PRIMARY,
+               false, false);
+
+    cJSON *patch = prsl_json_build_button_patch(&store, "wifi", "scan");
+    TEST_ASSERT_NOT_NULL(patch);
+    const char *keys[] = {"type", "group", "key", "entry"};
+    assert_keys(patch, keys, 4);
+    TEST_ASSERT_EQUAL_STRING("button", cJSON_GetStringValue(cJSON_GetObjectItem(patch, "type")));
+    TEST_ASSERT_EQUAL_STRING("wifi", cJSON_GetStringValue(cJSON_GetObjectItem(patch, "group")));
+    TEST_ASSERT_EQUAL_STRING("scan", cJSON_GetStringValue(cJSON_GetObjectItem(patch, "key")));
+    cJSON *entry = cJSON_GetObjectItem(patch, "entry");
+    TEST_ASSERT_EQUAL_INT(3, cJSON_GetArraySize(entry));
+    TEST_ASSERT_EQUAL_STRING("button", cJSON_GetStringValue(cJSON_GetArrayItem(entry, 0)));
+    TEST_ASSERT_EQUAL_STRING("Scan", cJSON_GetStringValue(cJSON_GetArrayItem(entry, 1)));
+    cJSON *opts = cJSON_GetArrayItem(entry, 2);
+    const char *okeys[] = {"enabled"};
+    assert_keys(opts, okeys, 1);
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(opts, "enabled")));
+    cJSON_Delete(patch);
+
+    prsl_button_state_t state = {0};
+    state.label = "Scanning";
+    state.help = "Find networks";
+    state.variant = PRSL_BUTTON_CONTRAST;
+    state.outline = true;
+    state.enabled = false;
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      prsl_store_set_button_state(&store, "wifi", "scan", &state));
+
+    patch = prsl_json_build_button_patch(&store, "wifi", "scan");
+    TEST_ASSERT_NOT_NULL(patch);
+    entry = cJSON_GetObjectItem(patch, "entry");
+    TEST_ASSERT_EQUAL_STRING("Scanning", cJSON_GetStringValue(cJSON_GetArrayItem(entry, 1)));
+    opts = cJSON_GetArrayItem(entry, 2);
+    const char *state_keys[] = {"enabled", "variant", "outline", "help"};
+    assert_keys(opts, state_keys, 4);
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItem(opts, "enabled")));
+    TEST_ASSERT_EQUAL_STRING("contrast",
+                             cJSON_GetStringValue(cJSON_GetObjectItem(opts, "variant")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(opts, "outline")));
+    TEST_ASSERT_EQUAL_STRING("Find networks",
+                             cJSON_GetStringValue(cJSON_GetObjectItem(opts, "help")));
+    cJSON_Delete(patch);
+
+    TEST_ASSERT_NULL(prsl_json_build_button_patch(&store, "wifi", "missing"));
+    TEST_ASSERT_NULL(prsl_json_build_button_patch(&store, "missing", "scan"));
+}
+
 void test_build_interleaved_fields(void) {
     prsl_store_add_group(&store, "groupA", "Group A");
     prsl_store_add_group(&store, "groupB", "Group B");
@@ -367,6 +586,12 @@ int main(void) {
     RUN_TEST(test_build_group_no_label);
     RUN_TEST(test_attrs_fixer_null_input);
     RUN_TEST(test_build_interleaved_fields);
+    RUN_TEST(test_build_settings_ordered_controls);
+    RUN_TEST(test_build_button_only_group);
+    RUN_TEST(test_build_settings_and_status_filter_groups);
+    RUN_TEST(test_build_settings_text_runtime_options);
+    RUN_TEST(test_build_options_patch);
+    RUN_TEST(test_build_button_patch);
     RUN_TEST(test_build_file_field);
     RUN_TEST(test_build_file_field_no_optional_opts);
     RUN_TEST(test_build_settings_payload_meta);
