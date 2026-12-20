@@ -310,6 +310,99 @@ describe('ordered controls and buttons', () => {
     expect(window.__test.buttonPending).toEqual({})
   })
 
+  it('drains all queued buttons once values settle', async () => {
+    settings({
+      actions: {
+        label: 'Actions',
+        a: ['button', 'A', {}],
+        b: ['button', 'B', {}]
+      }
+    })
+    var calls = []
+    window.fetch = function (url, init) {
+      calls.push({ url: url, init: init })
+      return Promise.resolve({ ok: true })
+    }
+    window.__test.inFlight = { 'actions.a': true }
+
+    document.getElementById('action-actions.a').click()
+    document.getElementById('action-actions.b').click()
+    expect(calls.length).toBe(0)
+    expect(window.__test.buttonQueue.length).toBe(2)
+
+    window.__test.inFlight = {}
+    window.__test.flushButtonQueue()
+
+    expect(calls.length).toBe(2)
+    expect(JSON.parse(calls[0].init.body)).toEqual({ group: 'actions', key: 'a' })
+    expect(JSON.parse(calls[1].init.body)).toEqual({ group: 'actions', key: 'b' })
+    expect(window.__test.buttonQueue).toEqual([])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(window.__test.buttonPending).toEqual({})
+  })
+
+  it('skips a queued button disabled before settle and drains later buttons', async () => {
+    settings({
+      actions: {
+        label: 'Actions',
+        run: ['button', 'Run', {}],
+        next: ['button', 'Next', {}]
+      }
+    })
+    var calls = []
+    window.fetch = function (url, init) {
+      calls.push({ url: url, init: init })
+      return Promise.resolve({ ok: true })
+    }
+    window.__test.inFlight = { 'actions.a': true }
+
+    document.getElementById('action-actions.run').click()
+    document.getElementById('action-actions.next').click()
+    buttonPatch('actions', 'run', ['button', 'Run', { enabled: false }])
+
+    window.__test.inFlight = {}
+    window.__test.flushButtonQueue()
+
+    expect(calls.length).toBe(1)
+    expect(JSON.parse(calls[0].init.body)).toEqual({ group: 'actions', key: 'next' })
+    expect(window.__test.buttonQueue).toEqual([])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(window.__test.buttonPending).toEqual({})
+  })
+
+  it('does not invoke a queued button again when clicked after values settle', async () => {
+    settings({
+      actions: {
+        label: 'Actions',
+        run: ['button', 'Run', {}]
+      }
+    })
+    var calls = []
+    window.fetch = function (url, init) {
+      calls.push({ url: url, init: init })
+      return Promise.resolve({ ok: true })
+    }
+    window.__test.inFlight = { 'actions.a': true }
+    var run = document.getElementById('action-actions.run')
+
+    run.click()
+    expect(window.__test.buttonQueue.length).toBe(1)
+
+    window.__test.inFlight = {}
+    run.click()
+    expect(calls.length).toBe(0)
+    expect(window.__test.buttonQueue.length).toBe(1)
+
+    window.__test.flushButtonQueue()
+    expect(calls.length).toBe(1)
+    expect(window.__test.buttonQueue).toEqual([])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(window.__test.buttonPending).toEqual({})
+  })
+
   it('keeps a queued button waiting while flushQueued resends an edited field', () => {
     settings({
       wifi: {
@@ -424,6 +517,25 @@ describe('ordered controls and buttons', () => {
     expect(window.getPending()).toEqual({})
     expect(sent.length).toBe(0)
     expect(fetchCount).toBe(0)
+  })
+
+  it('preserves an empty select selection when options arrive later', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', { options: [] }]
+      }
+    })
+    var sel = document.querySelector('[name="wifi.mode"]')
+    expect(sel.selectedIndex).toBe(-1)
+    var before = window.serialize()
+
+    optionsPatch('wifi', 'mode', [['station', 'Station'], ['ap', 'AP']])
+
+    expect(optionValues(sel)).toEqual(['station', 'ap'])
+    expect(sel.selectedIndex).toBe(-1)
+    expect(window.serialize()).toEqual(before)
+    expect(window.getPending()).toEqual({})
   })
 
   it('retains a removed selected option as the current select value', () => {
@@ -947,6 +1059,27 @@ describe('ordered controls and buttons', () => {
     expect(document.querySelector('[name="wifi.ssid"]').hasAttribute('list')).toBe(false)
     expect(document.querySelector('[name="wifi.note"]').hasAttribute('list')).toBe(false)
     expect(document.querySelector('datalist')).toBeNull()
+  })
+
+  it('binds settings groups whose id starts with st-', () => {
+    settings({
+      'st-device': {
+        label: 'Station',
+        name: ['text', 'Name', { value: 'old' }]
+      }
+    })
+    window.connectWS()
+    window.__test.wsReady()
+    var sent = []
+    window.__test.onWSSend = function (d) { sent.push(JSON.parse(d)) }
+    var input = document.querySelector('[name="st-device.name"]')
+
+    input.value = 'new'
+    input.dispatchEvent(new Event('blur', { bubbles: true }))
+
+    expect(sent.length).toBe(1)
+    expect(sent[0].action).toBe('apply')
+    expect(sent[0].data['st-device'].name[2].value).toBe('new')
   })
 
   it('does not create editable suggestions for status text fields', () => {

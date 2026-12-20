@@ -564,6 +564,7 @@ var parasol = (function () {
       var value = had ? sel.value : undefined;
       var label = had ? optionText(sel, value) : undefined;
       fillSelectOptions(sel, options, value, label);
+      if (!had) sel.selectedIndex = -1;
       if (isStatus) sel.disabled = true;
     } else if (field.type === 'radio') {
       var fs = findFieldset(name);
@@ -594,10 +595,10 @@ var parasol = (function () {
     if (opts.enabled === false) return;
     var id = groupId + '.' + key;
     if (buttonPending[id]) return;
+    for (var qi = 0; qi < buttonQueue.length; qi++) {
+      if (buttonQueue[qi].group === groupId && buttonQueue[qi].key === key) return;
+    }
     if (hasUnsettledValues()) {
-      for (var qi = 0; qi < buttonQueue.length; qi++) {
-        if (buttonQueue[qi].group === groupId && buttonQueue[qi].key === key) return;
-      }
       buttonQueue.push({ group: groupId, key: key });
       return;
     }
@@ -605,14 +606,16 @@ var parasol = (function () {
     pendingMap[id] = true;
     postJSON('/api/button', { group: groupId, key: key }).then(function () {
       delete pendingMap[id];
+      flushButtonQueue();
     });
   }
 
-  /** Invoke the first queued button once field values have settled. */
+  /** Drain queued buttons once field values have settled. */
   function flushButtonQueue() {
-    if (buttonQueue.length === 0 || hasUnsettledValues()) return;
-    var next = buttonQueue.shift();
-    invokeButton(next.group, next.key);
+    while (buttonQueue.length > 0 && !hasUnsettledValues()) {
+      var next = buttonQueue.shift();
+      invokeButton(next.group, next.key);
+    }
   }
 
   /**
@@ -1278,6 +1281,7 @@ var parasol = (function () {
       delete recovering[key];
       lastSent[key] = avOf(key);
     }
+    flushQueued();
     maybeSync();
     flushButtonQueue();
   }
@@ -1737,10 +1741,10 @@ var parasol = (function () {
     var els = configForm.querySelectorAll('input, select, textarea');
     for (var ei = 0; ei < els.length; ei++) {
       var el = els[ei];
-      if (el.type === 'file') continue;
+      if (el.type === 'file' || el.disabled) continue;
       var key = el.name;
       if (!key) continue;
-      bindFieldInput(el, key, key.indexOf('st-') === 0);
+      bindFieldInput(el, key, false);
     }
   }
 
