@@ -801,4 +801,181 @@ describe('ordered controls and buttons', () => {
     expect(optionValues(document.querySelector('[name="wifi.mode"]'))).toEqual(['station', 'ap'])
     expect(document.querySelector('[name="wifi.mode"]').value).toBe('ap')
   })
+
+  it('renders text options as a datalist without changing the value', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['home', 'Home Network'], ['cafe', 'Cafe Guest']]
+        }]
+      }
+    })
+
+    var input = document.querySelector('[name="wifi.ssid"]')
+    var list = document.getElementById('wifi.ssid-suggestions')
+    expect(list).toBeTruthy()
+    expect(list.tagName).toBe('DATALIST')
+    expect(input.getAttribute('list')).toBe('wifi.ssid-suggestions')
+    expect(input.value).toBe('home')
+    expect(input.closest('div')).toBe(list.parentNode)
+    var opts = list.querySelectorAll('option')
+    expect(opts.length).toBe(2)
+    expect(opts[0].value).toBe('home')
+    expect(opts[0].getAttribute('label')).toBe('Home Network')
+    expect(opts[1].value).toBe('cafe')
+    expect(opts[1].getAttribute('label')).toBe('Cafe Guest')
+  })
+
+  it('replaces datalist options while preserving typed text and draft state', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['home', 'Home Network'], ['cafe', 'Cafe Guest']]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    var list = document.getElementById('wifi.ssid-suggestions')
+    input.value = 'draft'
+    window.__test.dirty = true
+    var events = 0
+    input.addEventListener('input', function () { events++ })
+    input.addEventListener('change', function () { events++ })
+
+    optionsPatch('wifi', 'ssid', [['new', 'New Network'], ['cafe', 'Cafe']])
+
+    expect(document.getElementById('wifi.ssid-suggestions')).toBe(list)
+    var opts = list.querySelectorAll('option')
+    expect(opts.length).toBe(2)
+    expect(opts[0].value).toBe('new')
+    expect(opts[0].getAttribute('label')).toBe('New Network')
+    expect(opts[1].value).toBe('cafe')
+    expect(opts[1].getAttribute('label')).toBe('Cafe')
+    expect(input.value).toBe('draft')
+    expect(window.__test.dirty).toBe(true)
+    expect(window.getPending()).toEqual({ 'wifi.ssid': 'draft' })
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('home')
+    expect(events).toBe(0)
+  })
+
+  it('removes text suggestions when options are cleared and recreates them later', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['home', 'Home Network']]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    input.value = 'draft'
+    window.__test.dirty = true
+
+    optionsPatch('wifi', 'ssid', [])
+    expect(input.hasAttribute('list')).toBe(false)
+    expect(document.getElementById('wifi.ssid-suggestions')).toBeNull()
+    expect(input.value).toBe('draft')
+    expect(window.__test.dirty).toBe(true)
+
+    optionsPatch('wifi', 'ssid', [['again', 'Again']])
+    var list = document.getElementById('wifi.ssid-suggestions')
+    expect(list).toBeTruthy()
+    expect(input.getAttribute('list')).toBe('wifi.ssid-suggestions')
+    expect(list.querySelectorAll('option').length).toBe(1)
+    expect(list.querySelector('option').value).toBe('again')
+    expect(list.querySelector('option').getAttribute('label')).toBe('Again')
+    expect(input.value).toBe('draft')
+    expect(window.__test.dirty).toBe(true)
+    expect(window.getPending()).toEqual({ 'wifi.ssid': 'draft' })
+  })
+
+  it('updates and clears text suggestions from full snapshots', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['home', 'Home Network']]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    input.value = 'draft'
+    window.__test.dirty = true
+
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['other', 'Other']]
+        }]
+      }
+    }, true)
+    var list = document.getElementById('wifi.ssid-suggestions')
+    expect(list.querySelectorAll('option').length).toBe(1)
+    expect(list.querySelector('option').value).toBe('other')
+    expect(list.querySelector('option').getAttribute('label')).toBe('Other')
+    expect(input.value).toBe('draft')
+    expect(window.__test.dirty).toBe(true)
+
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', { value: 'home' }]
+      }
+    }, true)
+    expect(input.hasAttribute('list')).toBe(false)
+    expect(document.getElementById('wifi.ssid-suggestions')).toBeNull()
+    expect(input.value).toBe('draft')
+  })
+
+  it('does not add suggestion lists to plain text fields', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', { value: 'home' }],
+        note: ['text', 'Note', { value: 'hello', options: [] }]
+      }
+    })
+
+    expect(document.querySelector('[name="wifi.ssid"]').hasAttribute('list')).toBe(false)
+    expect(document.querySelector('[name="wifi.note"]').hasAttribute('list')).toBe(false)
+    expect(document.querySelector('datalist')).toBeNull()
+  })
+
+  it('does not create editable suggestions for status text fields', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['home', 'Home Network']]
+        }]
+      }
+    })
+    status({
+      wifi: {
+        label: 'WiFi Status',
+        current: ['text', 'Current SSID', {
+          value: 'home',
+          options: [['home', 'Home Network'], ['cafe', 'Cafe']]
+        }]
+      }
+    })
+    var statusInput = document.querySelector('[name="st-wifi.current"]')
+    expect(statusInput).toBeTruthy()
+    expect(statusInput.hasAttribute('list')).toBe(false)
+    expect(document.getElementById('st-wifi.current-suggestions')).toBeNull()
+    expect(document.getElementById('wifi.ssid-suggestions')).toBeTruthy()
+
+    optionsPatch('wifi', 'current', [['other', 'Other']])
+    expect(statusInput.hasAttribute('list')).toBe(false)
+    expect(document.getElementById('st-wifi.current-suggestions')).toBeNull()
+  })
 })

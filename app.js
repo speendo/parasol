@@ -506,7 +506,7 @@ var parasol = (function () {
       if (!sGroup) continue;
       for (var fi = 0; fi < grp.fields.length; fi++) {
         var field = grp.fields[fi];
-        if (field.type !== 'select' && field.type !== 'radio') continue;
+        if (field.type !== 'select' && field.type !== 'radio' && !(field.type === 'text' && !isStatus)) continue;
         var sField = sGroup[field.key];
         if (!(sField instanceof Array) || sField.length < 3 || !sField[2]) continue;
         var sOpts = sField[2];
@@ -523,6 +523,33 @@ var parasol = (function () {
   /** Refresh already-rendered select/radio options from a full settings payload. */
   function syncFieldOptions(data) {
     syncFieldOptionsIn(data, groups, false);
+  }
+
+  /** Sync an editable text input's datalist suggestions without touching its value. */
+  function syncTextSuggestions(input, container, field, effectivePrefix, isStatus) {
+    if (isStatus) return;
+    var id = effectivePrefix + '.' + field.key + '-suggestions';
+    var dl = document.getElementById(id);
+    var options = field.opts && field.opts.options ? field.opts.options : [];
+    if (options.length > 0) {
+      if (!dl) {
+        dl = document.createElement('datalist');
+        dl.id = id;
+        container.appendChild(dl);
+      }
+      dl.innerHTML = '';
+      for (var i = 0; i < options.length; i++) {
+        var row = options[i];
+        var option = document.createElement('option');
+        option.value = String(row[0]);
+        option.setAttribute('label', row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]));
+        dl.appendChild(option);
+      }
+      input.setAttribute('list', id);
+    } else {
+      input.removeAttribute('list');
+      if (dl && dl.parentNode) dl.parentNode.removeChild(dl);
+    }
   }
 
   /** Rebuild a select or radio control's choices in place, retaining its value. */
@@ -545,6 +572,10 @@ var parasol = (function () {
       var rvalue = checked ? checked.value : undefined;
       var rlabel = checked ? radioLabelText(checked) : undefined;
       fillRadioFieldset(fs, name, name, options, rvalue, rlabel, isStatus, true);
+    } else if (field.type === 'text') {
+      var ti = configForm.querySelector('[name="' + name + '"]');
+      if (!ti) return;
+      syncTextSuggestions(ti, ti.parentNode, field, prefix, isStatus);
     }
   }
 
@@ -2108,6 +2139,7 @@ var parasol = (function () {
     if (rangeOutput) {
       container.appendChild(rangeOutput);
     }
+    if (type === 'text') syncTextSuggestions(input, container, field, effectivePrefix, isStatus);
     return container;
   }
 
