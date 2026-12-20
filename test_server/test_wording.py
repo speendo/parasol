@@ -1,14 +1,21 @@
-import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_default_fixture_uses_wifi_spelling():
-    from test_server import main
-    text = json.dumps(main.SETTINGS, ensure_ascii=False)
-    assert "WiFi" not in text
-    assert "Wi-Fi network name" in text
+    env = {k: v for k, v in os.environ.items() if k != "PARASOL_DEMO"}
+    code = (
+        "import json\n"
+        "from test_server import main\n"
+        "text = json.dumps(main.SETTINGS, ensure_ascii=False)\n"
+        "assert 'WiFi' not in text\n"
+        "assert 'Wi-Fi network name' in text\n"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
 
 
 def test_demo_schema_uses_wifi_spelling():

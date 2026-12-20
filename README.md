@@ -101,7 +101,7 @@ lib_deps = https://github.com/speendo/parasol.git#v0.11.0
 - **Demo:** `examples/demo`, the shared demo preview (`PARASOL_DEMO=1`), and the
   static showcase.
 - **Wire:** no new wire-format change is required for 0.11; custom clients from
-  0.9 should also read `## Upgrading from 0.9`.
+  0.9 should also read [Upgrading from 0.9](#upgrading-from-09).
 
 ## Upgrading from 0.9
 

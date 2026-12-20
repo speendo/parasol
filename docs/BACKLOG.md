@@ -20,7 +20,8 @@ Release sequence:
    and tagged `v0.9.0` locally, README install URLs updated. The tag and
    `main` are not pushed yet; the README URLs resolve only after the push.
 4. **0.10.0** — after the correctness, message, secure-example, hardware,
-   and release items below.
+   and release items below. Superseded by 0.11.0; there is no retroactive
+   `v0.10.0` tag (see 0.10 release gates below).
 
 The 0.10 code work is split into branches. Each branch carries its own
 sub-spec and is based on `main` after the scope docs landed.
