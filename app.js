@@ -146,9 +146,26 @@ var parasol = (function () {
           el.checked = !!fopts.value;
           el.indeterminate = false;
         } else if (field.type === 'radio') {
-          var radios = configForm.querySelectorAll('[name="' + pfx + grp.id + '.' + field.key + '"]');
+          var rname = pfx + grp.id + '.' + field.key;
+          var fs = findFieldset(rname);
+          if (fs && fopts.value !== undefined && fopts.value !== null) {
+            pruneRetainedRadios(fs, rname, fopts.value);
+            ensureRetainedRadio(fs, rname, rname, fopts.value, pfx === 'st-', true);
+          } else if (fs) {
+            pruneRetainedRadios(fs, rname);
+          }
+          var radios = configForm.querySelectorAll('[name="' + rname + '"]');
           for (var ri = 0; ri < radios.length; ri++) {
             radios[ri].checked = fopts.value !== undefined && String(radios[ri].value) === String(fopts.value);
+          }
+        } else if (field.type === 'select') {
+          if (fopts.value !== undefined && fopts.value !== null) {
+            pruneRetainedSelect(el, fopts.value);
+            ensureSelectOption(el, fopts.value);
+            el.value = String(fopts.value);
+          } else {
+            pruneRetainedSelect(el);
+            el.value = '';
           }
         } else if (field.type === 'file') {
           var cur = document.getElementById(pfx + grp.id + '.' + field.key + '-current');
@@ -285,6 +302,248 @@ var parasol = (function () {
         button.opts = entry[2] || {};
         syncButtonDom(grp.id, button);
       }
+    }
+  }
+
+  function validOptions(list) {
+    if (!(list instanceof Array)) return false;
+    for (var i = 0; i < list.length; i++) {
+      if (!(list[i] instanceof Array) || list[i].length < 2) return false;
+    }
+    return true;
+  }
+
+  function hasOptionEntry(options, value) {
+    if (!options) return false;
+    for (var i = 0; i < options.length; i++) {
+      if (String(options[i][0]) === String(value)) return true;
+    }
+    return false;
+  }
+
+  function copyOptions(list) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) out.push(list[i].slice());
+    return out;
+  }
+
+  function sameOptions(a, b) {
+    if (!(a instanceof Array) || !(b instanceof Array) || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!(a[i] instanceof Array) || !(b[i] instanceof Array) || a[i].length !== b[i].length) return false;
+      for (var j = 0; j < a[i].length; j++) {
+        if (String(a[i][j]) !== String(b[i][j])) return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOptionValue(sel, value) {
+    var want = String(value);
+    for (var i = 0; i < sel.options.length; i++) {
+      if (String(sel.options[i].value) === want) return true;
+    }
+    return false;
+  }
+
+  function optionText(sel, value) {
+    var want = String(value);
+    for (var i = 0; i < sel.options.length; i++) {
+      if (String(sel.options[i].value) === want) return sel.options[i].textContent;
+    }
+    return String(value);
+  }
+
+  function makeOption(value, label, retained) {
+    var option = document.createElement('option');
+    option.value = String(value);
+    option.textContent = label === undefined || label === null ? String(value) : String(label);
+    if (retained) option.setAttribute('data-retained', '1');
+    return option;
+  }
+
+  function fillSelectOptions(sel, options, retainValue, retainLabel) {
+    sel.innerHTML = '';
+    var retain = retainValue !== undefined && retainValue !== null;
+    if (retain && options) {
+      for (var i = 0; i < options.length; i++) {
+        if (String(options[i][0]) === String(retainValue)) { retain = false; break; }
+      }
+    }
+    if (retain) sel.appendChild(makeOption(retainValue, retainLabel, true));
+    if (options) {
+      for (var j = 0; j < options.length; j++) {
+        sel.appendChild(makeOption(options[j][0], options[j][1], false));
+      }
+    }
+    if (retainValue !== undefined && retainValue !== null) sel.value = String(retainValue);
+  }
+
+  function pruneRetainedSelect(sel, keepValue) {
+    var opts = sel.querySelectorAll('option[data-retained]');
+    for (var i = opts.length - 1; i >= 0; i--) {
+      if (keepValue !== undefined && keepValue !== null && String(opts[i].value) === String(keepValue)) continue;
+      if (opts[i].parentNode) opts[i].parentNode.removeChild(opts[i]);
+    }
+  }
+
+  function ensureSelectOption(sel, value) {
+    if (hasOptionValue(sel, value)) return;
+    var option = makeOption(value, value, true);
+    sel.insertBefore(option, sel.firstChild);
+  }
+
+  function radioLabelText(input) {
+    var label = input && input.nextElementSibling;
+    if (label && label.tagName === 'LABEL') {
+      var text = label.textContent;
+      while (text.charAt(0) === ' ') text = text.slice(1);
+      return text;
+    }
+    return input ? input.value : '';
+  }
+
+  function makeRadioPair(name, idBase, value, label, disabled, retained) {
+    var input = document.createElement('input');
+    input.type = 'radio';
+    input.name = name;
+    input.id = idBase + '.' + value;
+    input.value = String(value);
+    if (disabled) input.disabled = true;
+    if (retained) input.setAttribute('data-retained', '1');
+    var lbl = document.createElement('label');
+    lbl.setAttribute('for', input.id);
+    lbl.textContent = ' ' + (label === undefined || label === null ? String(value) : String(label));
+    return { input: input, label: lbl };
+  }
+
+  function findFieldset(name) {
+    var fs = configForm.querySelector('fieldset[data-name="' + name + '"]');
+    if (fs) return fs;
+    var any = configForm.querySelector('input[name="' + name + '"]');
+    if (!any) return null;
+    var parent = any.parentNode;
+    while (parent && parent !== configForm) {
+      if (parent.tagName === 'FIELDSET') return parent;
+      parent = parent.parentNode;
+    }
+    return null;
+  }
+
+  function appendRadioChoice(fs, name, idBase, value, label, isStatus, retained, bind) {
+    var pair = makeRadioPair(name, idBase, value, label, isStatus, retained);
+    fs.appendChild(pair.input);
+    fs.appendChild(pair.label);
+    if (bind && !isStatus) bindFieldInput(pair.input, name, isStatus);
+    return pair.input;
+  }
+
+  function fillRadioFieldset(fs, name, idBase, options, retainValue, retainLabel, isStatus, bind) {
+    var legend = fs.querySelector('legend');
+    for (var c = fs.children.length - 1; c >= 0; c--) {
+      if (fs.children[c] !== legend) fs.removeChild(fs.children[c]);
+    }
+    var retain = retainValue !== undefined && retainValue !== null;
+    if (retain && options) {
+      for (var oi = 0; oi < options.length; oi++) {
+        if (String(options[oi][0]) === String(retainValue)) { retain = false; break; }
+      }
+    }
+    if (retain) appendRadioChoice(fs, name, idBase, retainValue, retainLabel, isStatus, true, bind);
+    if (options) {
+      for (var i = 0; i < options.length; i++) {
+        appendRadioChoice(fs, name, idBase, options[i][0], options[i][1], isStatus, false, bind);
+      }
+    }
+    if (retainValue !== undefined && retainValue !== null) {
+      var radios = fs.querySelectorAll('input[type="radio"]');
+      for (var ri = 0; ri < radios.length; ri++) {
+        radios[ri].checked = String(radios[ri].value) === String(retainValue);
+      }
+    }
+  }
+
+  function pruneRetainedRadios(fs, name, keepValue) {
+    var inputs = fs.querySelectorAll('input[name="' + name + '"][data-retained]');
+    for (var i = inputs.length - 1; i >= 0; i--) {
+      var input = inputs[i];
+      if (keepValue !== undefined && keepValue !== null && String(input.value) === String(keepValue)) continue;
+      var label = input.nextElementSibling;
+      if (label && label.tagName === 'LABEL' && label.getAttribute('for') === input.id) fs.removeChild(label);
+      fs.removeChild(input);
+    }
+  }
+
+  function ensureRetainedRadio(fs, name, idBase, value, isStatus, bind) {
+    var radios = fs.querySelectorAll('input[name="' + name + '"]');
+    for (var i = 0; i < radios.length; i++) {
+      if (String(radios[i].value) === String(value)) return;
+    }
+    var pair = makeRadioPair(name, idBase, value, value, isStatus, true);
+    var legend = fs.querySelector('legend');
+    var ref = legend ? legend.nextSibling : fs.firstChild;
+    fs.insertBefore(pair.input, ref);
+    fs.insertBefore(pair.label, pair.input.nextSibling);
+    if (bind && !isStatus) bindFieldInput(pair.input, name, isStatus);
+  }
+
+  /** Apply one `type: "options"` patch without touching field state. */
+  function applyOptionsPatch(msg) {
+    if (!validOptions(msg.options)) return;
+    var found = findAnyField(msg.group, msg.key);
+    if (!found) return;
+    var field = found.field;
+    if (!field.opts) field.opts = {};
+    field.opts.options = copyOptions(msg.options);
+    refreshFieldOptions(msg.group, field, found.isStatus);
+  }
+
+  function syncFieldOptionsIn(data, grps, isStatus) {
+    for (var ci = 0; ci < grps.length; ci++) {
+      var grp = grps[ci];
+      if (!grp.fields) continue;
+      var sGroup = data[grp.id];
+      if (!sGroup) continue;
+      for (var fi = 0; fi < grp.fields.length; fi++) {
+        var field = grp.fields[fi];
+        if (field.type !== 'select' && field.type !== 'radio') continue;
+        var sField = sGroup[field.key];
+        if (!(sField instanceof Array) || sField.length < 3 || !sField[2]) continue;
+        var options = sField[2].options;
+        if (!validOptions(options)) continue;
+        if (!field.opts) field.opts = {};
+        if (sameOptions(field.opts.options, options)) continue;
+        field.opts.options = copyOptions(options);
+        refreshFieldOptions(grp.id, field, isStatus);
+      }
+    }
+  }
+
+  /** Refresh already-rendered select/radio options from a full settings payload. */
+  function syncFieldOptions(data) {
+    syncFieldOptionsIn(data, groups, false);
+  }
+
+  /** Rebuild a select or radio control's choices in place, retaining its value. */
+  function refreshFieldOptions(groupId, field, isStatus) {
+    var prefix = isStatus ? 'st-' + groupId : groupId;
+    var name = prefix + '.' + field.key;
+    var options = field.opts && field.opts.options ? field.opts.options : [];
+    if (field.type === 'select') {
+      var sel = configForm.querySelector('[name="' + name + '"]');
+      if (!sel) return;
+      var had = sel.selectedIndex >= 0;
+      var value = had ? sel.value : undefined;
+      var label = had ? optionText(sel, value) : undefined;
+      fillSelectOptions(sel, options, value, label);
+      if (isStatus) sel.disabled = true;
+    } else if (field.type === 'radio') {
+      var fs = findFieldset(name);
+      if (!fs) return;
+      var checked = configForm.querySelector('input[name="' + name + '"]:checked');
+      var rvalue = checked ? checked.value : undefined;
+      var rlabel = checked ? radioLabelText(checked) : undefined;
+      fillRadioFieldset(fs, name, name, options, rvalue, rlabel, isStatus, true);
     }
   }
 
@@ -556,6 +815,7 @@ var parasol = (function () {
         updateUI();
       }
     } else {
+      syncFieldOptionsIn(data, statusGroups, true);
       for (var cid in data) {
         if (cid[0] === '_') continue;
         for (var sci = 0; sci < statusGroups.length; sci++) {
@@ -602,6 +862,7 @@ var parasol = (function () {
     if (msg.type === 'status') { processStatus(msg.data); return; }
     if (msg.type === 'message') { showMessage(msg.level, msg.message); return; }
     if (msg.type === 'button') { applyButtonPatch(msg); return; }
+    if (msg.type === 'options') { applyOptionsPatch(msg); return; }
     wsRetries = 0;
     if (msg.type === 'ack') { onAck(msg); return; }
     if (msg.type !== 'settings' && !msg._meta && !(typeof __DEV__ === 'undefined' || __DEV__)) return;
@@ -614,6 +875,7 @@ var parasol = (function () {
     dirty = dirtyFlag;
     updateMetaFlags(msg);
     syncButtons(data);
+    syncFieldOptions(data);
 
     // The sync reply is the only message exempt from the drop-while-in-flight
     // guard: it must reach recovery and change detection even when another
@@ -1415,6 +1677,30 @@ var parasol = (function () {
    * Opens ancestor details (accordion keep-open) on invalid input.
    * Text/password/email/tel/url use blur; radio uses click; everything else uses change.
    */
+  function bindFieldInput(el, key, isStatus) {
+    if (isStatus || el._parasolBound) return;
+    el._parasolBound = true;
+    var handler = function () {
+      formInteracted = true;
+      var valid = el.checkValidity();
+      if (valid && el.indeterminate && el.required) valid = false;
+      el.setAttribute('aria-invalid', valid ? 'false' : 'true');
+      if (!valid) { var d = el.closest('details'); if (d) d.open = true; updateUI(); return; }
+      var val = readFormValue(key.split('.'));
+      onUserInput(key, val);
+      updateUI();
+    };
+    if (el.type === 'text' || el.type === 'password' || el.type === 'email' ||
+        el.type === 'tel' || el.type === 'url' || el.type === 'textarea') {
+      el.addEventListener('blur', handler);
+    } else if (el.type === 'radio') {
+      el.addEventListener('click', handler);
+    } else {
+      el.addEventListener('change', handler);
+    }
+    el.addEventListener('input', function () { updateUI(); });
+  }
+
   function bindChangeListeners() {
     var els = configForm.querySelectorAll('input, select, textarea');
     for (var ei = 0; ei < els.length; ei++) {
@@ -1422,27 +1708,7 @@ var parasol = (function () {
       if (el.type === 'file') continue;
       var key = el.name;
       if (!key) continue;
-      (function (el, key) {
-        var handler = function () {
-          formInteracted = true;
-          var valid = el.checkValidity();
-          if (valid && el.indeterminate && el.required) valid = false;
-          el.setAttribute('aria-invalid', valid ? 'false' : 'true');
-          if (!valid) { var d = el.closest('details'); if (d) d.open = true; updateUI(); return; }
-          var val = readFormValue(key.split('.'));
-          onUserInput(key, val);
-          updateUI();
-        };
-        if (el.type === 'text' || el.type === 'password' || el.type === 'email' ||
-            el.type === 'tel' || el.type === 'url' || el.type === 'textarea') {
-          el.addEventListener('blur', handler);
-        } else if (el.type === 'radio') {
-          el.addEventListener('click', handler);
-        } else {
-          el.addEventListener('change', handler);
-        }
-        el.addEventListener('input', function () { updateUI(); });
-      })(el, key);
+      bindFieldInput(el, key, key.indexOf('st-') === 0);
     }
   }
 
@@ -1775,27 +2041,16 @@ var parasol = (function () {
     }
 
     if (type === 'radio') {
+      var rname = effectivePrefix + '.' + key;
       var fieldset = document.createElement('fieldset');
+      fieldset.setAttribute('data-name', rname);
       var legend = document.createElement('legend');
       legend.textContent = labelText + (required ? '*' : '');
       fieldset.appendChild(legend);
-      if (opts.options) {
-        for (var oi = 0; oi < opts.options.length; oi++) {
-          var opt = opts.options[oi];
-          var radioId = effectivePrefix + '.' + key + '.' + opt[0];
-          var radio = document.createElement('input');
-          radio.type = 'radio';
-          radio.name = effectivePrefix + '.' + key;
-          radio.id = radioId;
-          radio.value = opt[0];
-          if (isStatus) radio.disabled = true;
-          var radioLabel = document.createElement('label');
-          radioLabel.setAttribute('for', radioId);
-          radioLabel.textContent = ' ' + opt[1];
-          fieldset.appendChild(radio);
-          fieldset.appendChild(radioLabel);
-        }
-      }
+      var retained = opts.value;
+      if (retained !== undefined && retained !== null && hasOptionEntry(opts.options, retained)) retained = undefined;
+      fillRadioFieldset(fieldset, rname, rname, opts.options, retained,
+        retained === undefined ? undefined : String(retained), isStatus, false);
       var container = document.createElement('div');
       container.appendChild(fieldset);
       addHelperText(container, namePrefix + '.' + key, opts.help, null);
@@ -1829,15 +2084,10 @@ var parasol = (function () {
     } else if (type === 'select') {
       input = document.createElement('select');
       input.name = input.id = effectivePrefix + '.' + key;
-      if (opts.options) {
-        for (var oi = 0; oi < opts.options.length; oi++) {
-          var opt = opts.options[oi];
-          var option = document.createElement('option');
-          option.value = opt[0];
-          option.textContent = opt[1];
-          input.appendChild(option);
-        }
-      }
+      var retained = opts.value;
+      if (retained !== undefined && retained !== null && hasOptionEntry(opts.options, retained)) retained = undefined;
+      fillSelectOptions(input, opts.options, retained,
+        retained === undefined ? undefined : String(retained));
       applyAttrs(input, opts.attrs);
       if (isStatus) input.disabled = true;
     } else if (type === 'textarea') {
@@ -1938,6 +2188,9 @@ var parasol = (function () {
     findStatusField: findStatusField,
     findAnyField: findAnyField,
     findButton: findButton,
+    applyOptionsPatch: applyOptionsPatch,
+    syncFieldOptions: syncFieldOptions,
+    refreshFieldOptions: refreshFieldOptions,
     parseControls: parseControls,
     createButton: createButton,
     buttonClasses: buttonClasses,
@@ -1953,6 +2206,7 @@ var parasol = (function () {
     handleHash: handleHash,
     wireButtons: wireButtons,
     bindChangeListeners: bindChangeListeners,
+    bindFieldInput: bindFieldInput,
     buildPatch: buildPatch,
     connectWS: connectWS,
     disconnectWS: disconnectWS,

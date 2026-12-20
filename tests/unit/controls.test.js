@@ -14,6 +14,27 @@ function buttonPatch(group, key, entry) {
   })})
 }
 
+function optionsPatch(group, key, options) {
+  window.__test.receiveWSMessage({ data: JSON.stringify({
+    type: 'options', group: group, key: key, options: options
+  })})
+}
+
+function status(data) {
+  window.__test.receiveWSMessage({ data: JSON.stringify({
+    type: 'status', data: data
+  })})
+}
+
+function optionValues(select) {
+  return Array.prototype.map.call(select.options, function (o) { return o.value })
+}
+
+function radioValues(name) {
+  var inputs = document.querySelectorAll('input[type="radio"][name="' + name + '"]')
+  return Array.prototype.map.call(inputs, function (r) { return r.value })
+}
+
 describe('ordered controls and buttons', () => {
   beforeEach(() => {
     window.__test.groups = []
@@ -370,5 +391,351 @@ describe('ordered controls and buttons', () => {
     var btn = document.getElementById('action-actions.run')
     expect(btn.textContent).toBe('Running')
     expect(btn.disabled).toBe(true)
+  })
+
+  it('keeps the selected value when select options are reordered', async () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'ap'
+        }]
+      }
+    })
+    window.connectWS()
+    window.__test.wsReady()
+    var sent = []
+    window.__test.onWSSend = function (d) { sent.push(JSON.parse(d)) }
+    var fetchCount = 0
+    window.fetch = function () { fetchCount++; return Promise.resolve({ ok: true }) }
+    var sel = document.querySelector('[name="wifi.mode"]')
+    expect(sel.value).toBe('ap')
+
+    optionsPatch('wifi', 'mode', [['ap', 'Access Point'], ['station', 'Station']])
+    await Promise.resolve()
+
+    expect(sel.value).toBe('ap')
+    expect(optionValues(sel)).toEqual(['ap', 'station'])
+    expect(sel.options[0].textContent).toBe('Access Point')
+    expect(sel.options[1].textContent).toBe('Station')
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('ap')
+    expect(window.__test.dirty).toBe(false)
+    expect(window.getPending()).toEqual({})
+    expect(sent.length).toBe(0)
+    expect(fetchCount).toBe(0)
+  })
+
+  it('retains a removed selected option as the current select value', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'ap'
+        }]
+      }
+    })
+    var sel = document.querySelector('[name="wifi.mode"]')
+
+    optionsPatch('wifi', 'mode', [['station', 'Station']])
+
+    expect(optionValues(sel)).toEqual(['ap', 'station'])
+    expect(sel.value).toBe('ap')
+    expect(sel.options[0].textContent).toBe('AP')
+    expect(sel.options[0].selected).toBe(true)
+    expect(sel.options[1].selected).toBe(false)
+    expect(window.serialize()['wifi.mode']).toBe('ap')
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('ap')
+    expect(window.getPending()).toEqual({})
+    expect(window.__test.dirty).toBe(false)
+  })
+
+  it('preserves a radio value and unsaved draft values across option patches', () => {
+    settings({
+      gpio: {
+        label: 'GPIO',
+        pull: ['radio', 'Pull', {
+          options: [['none', 'None'], ['up', 'Up'], ['down', 'Down']],
+          value: 'up'
+        }]
+      },
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'station'
+        }]
+      }
+    })
+    var sel = document.querySelector('[name="wifi.mode"]')
+    sel.value = 'ap'
+    window.__test.dirty = true
+
+    optionsPatch('wifi', 'mode', [['station', 'Station']])
+    optionsPatch('gpio', 'pull', [['down', 'Down'], ['none', 'None']])
+
+    expect(sel.value).toBe('ap')
+    expect(optionValues(sel)).toEqual(['ap', 'station'])
+    expect(window.serialize()['wifi.mode']).toBe('ap')
+    expect(window.getPending()).toEqual({ 'wifi.mode': 'ap' })
+    expect(window.__test.dirty).toBe(true)
+    expect(window.__test.groups[1].fields[0].opts.value).toBe('station')
+
+    var checked = document.querySelector('[name="gpio.pull"]:checked')
+    expect(checked).toBeTruthy()
+    expect(checked.value).toBe('up')
+    expect(radioValues('gpio.pull')).toEqual(['up', 'down', 'none'])
+    expect(window.serialize()['gpio.pull']).toBe('up')
+    expect(window.getPending()).toEqual({ 'wifi.mode': 'ap' })
+    expect(window.__test.dirty).toBe(true)
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('up')
+  })
+
+  it('binds click listeners on rebuilt radio inputs', () => {
+    settings({
+      gpio: {
+        label: 'GPIO',
+        pull: ['radio', 'Pull', {
+          options: [['none', 'None'], ['up', 'Up']],
+          value: 'none',
+          help: 'Choose one'
+        }]
+      }
+    })
+    window.connectWS()
+    window.__test.wsReady()
+    var sent = []
+    window.__test.onWSSend = function (d) { sent.push(JSON.parse(d)) }
+
+    optionsPatch('gpio', 'pull', [['down', 'Down'], ['up', 'Up'], ['none', 'None']])
+    var down = document.querySelector('[name="gpio.pull"][value="down"]')
+    down.checked = true
+    down.dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(sent.length).toBe(1)
+    expect(sent[0].action).toBe('apply')
+    expect(sent[0].data.gpio.pull[2].value).toBe('down')
+    expect(document.querySelector('[name="gpio.pull"]').closest('fieldset').querySelector('legend').textContent).toBe('Pull')
+    expect(document.querySelector('[name="gpio.pull"]').closest('div').querySelector('small').textContent).toBe('Choose one')
+  })
+
+  it('updates status select and radio choices independently from settings sharing an id', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'station'
+        }]
+      }
+    })
+    status({
+      wifi: {
+        label: 'WiFi Status',
+        statusMode: ['select', 'Status Mode', {
+          options: [['idle', 'Idle'], ['busy', 'Busy']],
+          value: 'busy'
+        }],
+        statusBand: ['radio', 'Status Band', {
+          options: [['a', 'A'], ['b', 'B']],
+          value: 'b'
+        }]
+      }
+    })
+    var settingsSel = document.querySelector('[name="wifi.mode"]')
+    var statusSel = document.querySelector('[name="st-wifi.statusMode"]')
+    expect(statusSel.disabled).toBe(true)
+
+    optionsPatch('wifi', 'statusMode', [['idle', 'Idle'], ['busy', 'Busy Now']])
+    optionsPatch('wifi', 'statusBand', [['b', 'B'], ['a', 'A']])
+    optionsPatch('wifi', 'mode', [['ap', 'AP'], ['station', 'Station']])
+
+    expect(statusSel.value).toBe('busy')
+    expect(statusSel.disabled).toBe(true)
+    expect(Array.prototype.map.call(statusSel.options, function (o) { return o.textContent }))
+      .toEqual(['Idle', 'Busy Now'])
+    expect(window.__test.statusGroups[0].fields[0].opts.value).toBe('busy')
+    expect(window.__test.statusGroups[0].fields[0].opts.options[1][1]).toBe('Busy Now')
+
+    var statusRadios = document.querySelectorAll('input[name="st-wifi.statusBand"]')
+    expect(statusRadios.length).toBe(2)
+    expect(radioValues('st-wifi.statusBand')).toEqual(['b', 'a'])
+    expect(document.querySelector('[name="st-wifi.statusBand"]:checked').value).toBe('b')
+    for (var i = 0; i < statusRadios.length; i++) {
+      expect(statusRadios[i].disabled).toBe(true)
+    }
+    expect(window.__test.statusGroups[0].fields[1].opts.value).toBe('b')
+
+    expect(settingsSel.value).toBe('station')
+    expect(optionValues(settingsSel)).toEqual(['ap', 'station'])
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('station')
+    expect(window.serialize()['st-wifi.statusMode']).toBeUndefined()
+  })
+
+  it('retains out-of-list values on initial settings and status payloads', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'legacy'
+        }],
+        pull: ['radio', 'Pull', {
+          options: [['up', 'Up'], ['down', 'Down']],
+          value: 'legacy'
+        }]
+      }
+    })
+    status({
+      network: {
+        label: 'Network',
+        state: ['select', 'State', {
+          options: [['ok', 'OK']],
+          value: 'unknown'
+        }],
+        link: ['radio', 'Link', {
+          options: [['up', 'Up']],
+          value: 'down'
+        }]
+      }
+    })
+
+    var sel = document.querySelector('[name="wifi.mode"]')
+    var pull = document.querySelector('[name="wifi.pull"]:checked')
+    expect(sel.value).toBe('legacy')
+    expect(optionValues(sel)).toEqual(['legacy', 'station', 'ap'])
+    expect(pull.value).toBe('legacy')
+    expect(radioValues('wifi.pull')).toEqual(['legacy', 'up', 'down'])
+    expect(window.serialize()['wifi.mode']).toBe('legacy')
+    expect(window.serialize()['wifi.pull']).toBe('legacy')
+
+    var statusSel = document.querySelector('[name="st-network.state"]')
+    var statusLink = document.querySelector('[name="st-network.link"]:checked')
+    expect(statusSel.value).toBe('unknown')
+    expect(statusSel.disabled).toBe(true)
+    expect(optionValues(statusSel)).toEqual(['unknown', 'ok'])
+    expect(statusLink.value).toBe('down')
+    expect(statusLink.disabled).toBe(true)
+    expect(radioValues('st-network.link')).toEqual(['down', 'up'])
+  })
+
+  it('syncs snapshot options while retaining out-of-list values and dropping stale options', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['a', 'A'], ['b', 'B']],
+          value: 'legacy'
+        }],
+        pull: ['radio', 'Pull', {
+          options: [['x', 'X'], ['y', 'Y']],
+          value: 'legacy'
+        }]
+      }
+    })
+    status({
+      network: {
+        label: 'Network',
+        state: ['select', 'State', {
+          options: [['a', 'A'], ['b', 'B']],
+          value: 'legacy'
+        }],
+        link: ['radio', 'Link', {
+          options: [['x', 'X'], ['y', 'Y']],
+          value: 'legacy'
+        }]
+      }
+    })
+
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['b', 'B'], ['c', 'C']],
+          value: 'legacy'
+        }],
+        pull: ['radio', 'Pull', {
+          options: [['y', 'Y'], ['z', 'Z']],
+          value: 'legacy'
+        }]
+      }
+    })
+    status({
+      network: {
+        label: 'Network',
+        state: ['select', 'State', {
+          options: [['b', 'B'], ['c', 'C']],
+          value: 'legacy'
+        }],
+        link: ['radio', 'Link', {
+          options: [['y', 'Y'], ['z', 'Z']],
+          value: 'legacy'
+        }]
+      }
+    })
+
+    var sel = document.querySelector('[name="wifi.mode"]')
+    expect(sel.value).toBe('legacy')
+    expect(optionValues(sel)).toEqual(['legacy', 'b', 'c'])
+    expect(radioValues('wifi.pull')).toEqual(['legacy', 'y', 'z'])
+    expect(document.querySelector('[name="wifi.pull"]:checked').value).toBe('legacy')
+    expect(window.__test.groups[0].fields[0].opts.value).toBe('legacy')
+    expect(window.__test.groups[0].fields[1].opts.value).toBe('legacy')
+
+    var statusSel = document.querySelector('[name="st-network.state"]')
+    expect(statusSel.value).toBe('legacy')
+    expect(optionValues(statusSel)).toEqual(['legacy', 'b', 'c'])
+    expect(radioValues('st-network.link')).toEqual(['legacy', 'y', 'z'])
+    expect(document.querySelector('[name="st-network.link"]:checked').value).toBe('legacy')
+  })
+
+  it('handles options patches while an apply is in flight or the form is busy', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'ap'
+        }]
+      }
+    })
+    var sel = document.querySelector('[name="wifi.mode"]')
+    window.__test.inFlight = { 'wifi.mode': true }
+    var opts = window.__test.groups[0].fields[0].opts
+
+    optionsPatch('wifi', 'mode', [['ap', 'AP'], ['station', 'Station'], ['mesh', 'Mesh']])
+    expect(optionValues(sel)).toEqual(['ap', 'station', 'mesh'])
+    expect(sel.value).toBe('ap')
+    expect(window.__test.inFlight['wifi.mode']).toBe(true)
+    expect(opts.value).toBe('ap')
+
+    window.__test.inFlight = {}
+    document.getElementById('config-form').setAttribute('aria-busy', 'true')
+    optionsPatch('wifi', 'mode', [['station', 'Station'], ['ap', 'AP']])
+    expect(optionValues(sel)).toEqual(['station', 'ap'])
+    expect(sel.value).toBe('ap')
+    expect(opts.value).toBe('ap')
+  })
+
+  it('ignores invalid options patches and unknown fields', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        mode: ['select', 'Mode', {
+          options: [['station', 'Station'], ['ap', 'AP']],
+          value: 'ap'
+        }]
+      }
+    })
+    var opts = window.__test.groups[0].fields[0].opts
+
+    optionsPatch('wifi', 'mode', 'not-an-array')
+    optionsPatch('wifi', 'mode', [['station']])
+    optionsPatch('wifi', 'missing', [['x', 'X']])
+
+    expect(opts.options).toEqual([['station', 'Station'], ['ap', 'AP']])
+    expect(optionValues(document.querySelector('[name="wifi.mode"]'))).toEqual(['station', 'ap'])
+    expect(document.querySelector('[name="wifi.mode"]').value).toBe('ap')
   })
 })
