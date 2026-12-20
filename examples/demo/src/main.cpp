@@ -1920,7 +1920,7 @@ void loop() {
 
     /* Reboot requests from on_reboot or serial "stop" run from the main loop. */
     if (g_reboot_at && now >= g_reboot_at) esp_restart();
-    if (g_stopped) {
+    if (g_stopped || g_reboot_at) {
         delay(10);
         return;
     }

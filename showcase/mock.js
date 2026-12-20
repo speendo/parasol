@@ -1,6 +1,11 @@
 /* In-browser mock device for the static showcase. No network I/O. */
 (function () {
-  var SCHEMA = window.PARASOL_DEMO_SCHEMA || {settings: {}, status: {}};
+  var SCHEMA = window.PARASOL_DEMO_SCHEMA;
+  if (!SCHEMA || typeof SCHEMA !== "object" ||
+      !SCHEMA.settings || typeof SCHEMA.settings !== "object" ||
+      !SCHEMA.status || typeof SCHEMA.status !== "object") {
+    throw new Error("PARASOL_DEMO_SCHEMA missing or malformed");
+  }
   var MASK = "********";
   var AP_PASS = "A1B2-C3D4-E5F6-7A8B";
   var HOME_IP = "192.168.1.42";
@@ -32,9 +37,9 @@
   var saved = clone(applied);
   var password = applied["wifi.password"] === MASK ? "homenet-pass" : "";
   var savedPassword = password;
-  var wifi = status["device.wifi"] || "Connected";
-  var home_ip = status["device.home_ip"] || "192.168.1.42";
-  var rssi = status["device.rssi"] !== undefined ? status["device.rssi"] : -55;
+  var wifi = status["device.wifi"];
+  var home_ip = status["device.home_ip"];
+  var rssi = status["device.rssi"];
 
   function syncStatus() {
     status["device.wifi"] = wifi;
@@ -363,7 +368,9 @@
       ok: statusCode >= 200 && statusCode < 300,
       status: statusCode,
       text: function () { return Promise.resolve(text); },
-      json: function () { return Promise.resolve(JSON.parse(text)); }
+      json: function () {
+        return Promise.resolve().then(function () { return JSON.parse(text); });
+      }
     };
   }
 
@@ -657,7 +664,6 @@
 
   function handleSave(opts) {
     if (uploading) return response(409, "Upload in progress");
-    clearDemoTimer();
     var body;
     try { body = JSON.parse(opts.body); } catch (e) {
       return response(400, "Invalid JSON");
@@ -689,10 +695,11 @@
       }
       if (rejectedKey) break;
     }
-    if (rejectedKey) return response(400, "on_set rejected " + rejectedKey);
     for (var mi = 0; mi < messages.length; mi++) {
       broadcastMessage("info", messages[mi]);
     }
+    if (rejectedKey) return response(400, "on_set rejected " + rejectedKey);
+    clearDemoTimer();
 
     var ssid = applied["wifi.ssid"];
     var clearWifi = ssid === "";
@@ -719,7 +726,7 @@
 
     saved = clone(applied);
     savedPassword = password;
-    savedWifi = [wifi, home_ip, rssi];
+    if (wifi !== "Joining") savedWifi = [wifi, home_ip, rssi];
     dirty = false;
 
     var email = applied["owner.email"] || "";
@@ -830,10 +837,10 @@
     return "parasol-demo-" + (hex.length >= 4 ? hex.slice(-4).toUpperCase() : "0000");
   }
 
-  serial("Parasol demo — " + (status["device.chip"] || "ESP32"));
-  serial("MAC " + (status["device.mac"] || ""));
+  serial("Parasol demo — " + status["device.chip"]);
+  serial("MAC " + status["device.mac"]);
   serial("AP " + apSsid(status["device.mac"]) + "  pass " + AP_PASS);
-  serial("AP IP " + (status["device.ap_ip"] || "192.168.4.1") +
+  serial("AP IP " + status["device.ap_ip"] +
     "  STA IP: " + (wifi === "Connected" ? home_ip : "not connected"));
   serial("Open http://192.168.4.1/ after joining; type help for serial commands.");
 })();

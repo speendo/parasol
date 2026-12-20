@@ -1,9 +1,21 @@
 import json
+from html.parser import HTMLParser
 from pathlib import Path
 
 from scripts.build_showcase import build
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class _AssetUrlParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name in ("src", "href") and value is not None:
+                self.urls.append(value)
 
 
 def test_build_showcase_writes_rendered_site(tmp_path):
@@ -27,7 +39,13 @@ def test_build_showcase_writes_rendered_site(tmp_path):
     assert "https://github.com/speendo/parasol" in html
     assert 'href="favicon.ico"' in html
     assert 'src="logo.png"' in html
-    assert '"/app.min.js"' not in html and '"/pico.jade.min.css"' not in html
+    parser = _AssetUrlParser()
+    parser.feed(html)
+    for url in parser.urls:
+        if url.startswith(("https://", "http://", "//", "#", "mailto:", "data:")):
+            continue
+        assert not url.startswith("/"), f"root-absolute local URL: {url}"
+        assert "://" not in url, f"non-relative local URL: {url}"
     assert (out / "app.min.js").read_bytes() == (ROOT / "app.min.js").read_bytes()
     assert (out / "pico.jade.min.css").read_bytes() == (ROOT / "pico.jade.min.css").read_bytes()
     assert (out / "mock.js").read_bytes() == (ROOT / "showcase/mock.js").read_bytes()

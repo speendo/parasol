@@ -22,10 +22,10 @@ pip install fastapi uvicorn
 uvicorn test_server.main:app --host 127.0.0.1 --port 8000
 
 # Run tests
-npm test              # all tests
-npm run test:unit     # vitest unit tests
-npm run test:e2e      # Playwright e2e tests
-npm run test:e2e:showcase  # static showcase Playwright tests
+npm test                          # all tests
+npm run test:unit                 # vitest unit tests
+npm run test:e2e                  # Playwright e2e tests
+npm run test:e2e:showcase         # static showcase Playwright tests
 
 # Build (minify JS)
 npm run build

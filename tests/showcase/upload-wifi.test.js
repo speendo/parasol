@@ -204,6 +204,36 @@ test('Reset cancels a pending countdown and restores the saved Wi-Fi state', asy
   await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
 })
 
+test('Save during a Wi-Fi countdown does not snapshot transient Joining state', async ({ page }) => {
+  test.setTimeout(25000)
+  await page.goto('/')
+  await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
+  await page.locator('#wifi summary').click()
+  const ssid = page.locator('[name="wifi.ssid"]')
+  const save = page.locator('#btn-save-apply')
+  const status = page.locator('#status-text')
+
+  await ssid.fill('OtherNet')
+  await ssid.blur()
+  await save.click()
+  await expect(status).toContainText('Joining OtherNet in 5 s')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Joining')
+
+  await page.locator('#owner summary').click()
+  await page.locator('[name="owner.email"]').fill('mid@example.com')
+  await page.locator('[name="owner.email"]').blur()
+  await save.click()
+  await expect(save).toBeHidden()
+
+  await page.locator('[name="owner.email"]').fill('unsaved@example.com')
+  await page.locator('[name="owner.email"]').blur()
+  await expect(page.locator('#btn-reset')).toBeVisible()
+  await page.locator('#btn-reset').click()
+  await expect(status).toHaveText('Changes discarded — Reset is not a factory reset')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
+})
+
 test('password is masked after apply and never appears in console output', async ({ page }) => {
   const consoleLines = []
   page.on('console', msg => consoleLines.push(msg.text()))
