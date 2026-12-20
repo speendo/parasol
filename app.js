@@ -217,6 +217,57 @@ var parasol = (function () {
   }
 
   /**
+   * Find a button definition by group ID and button key.
+   * @param {string} grpId - e.g. "wifi"
+   * @param {string} key - e.g. "scan"
+   * @returns {Object|null} the button object {key, type, label, opts} or null
+   */
+  function findButton(grpId, key) {
+    for (var ci = 0; ci < groups.length; ci++) {
+      if (groups[ci].id !== grpId) continue;
+      var buttons = groups[ci].buttons || [];
+      for (var bi = 0; bi < buttons.length; bi++) {
+        if (buttons[bi].key === key) return buttons[bi];
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Find a status field definition by group ID and field key.
+   * @param {string} grpId - e.g. "device"
+   * @param {string} fieldKey - e.g. "uptime"
+   * @returns {Object|null}
+   */
+  function findStatusField(grpId, fieldKey) {
+    for (var ci = 0; ci < statusGroups.length; ci++) {
+      if (statusGroups[ci].id !== grpId) continue;
+      var fields = statusGroups[ci].fields;
+      if (!fields) return null;
+      for (var fi = 0; fi < fields.length; fi++) {
+        if (fields[fi].key === fieldKey) return fields[fi];
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Find any field definition, preferring settings over status.
+   * @param {string} grpId
+   * @param {string} fieldKey
+   * @returns {{field: Object, isStatus: boolean}|null}
+   */
+  function findAnyField(grpId, fieldKey) {
+    var field = findField(grpId, fieldKey);
+    if (field) return { field: field, isStatus: false };
+    field = findStatusField(grpId, fieldKey);
+    if (field) return { field: field, isStatus: true };
+    return null;
+  }
+
+  /**
    * Build a nested JSON patch body from a flat changes object.
    * Input:  {"wifi.ssid": "MyNet"}
    * Output: {"wifi": {"ssid": ["text", "SSID", {"value": "MyNet"}]}}
@@ -330,14 +381,31 @@ var parasol = (function () {
    * @param {Object} data - settings payload (without _dirty)
    * @param {boolean} dirtyFlag - server `_dirty` flag
    */
-  function parseFields(group) {
+  /**
+   * Parse one group payload into ordered controls plus value-only fields
+   * and buttons. Button entries are ["button", label, opts]; everything else
+   * is a field entry [type, label, opts].
+   * @param {Object} group
+   * @returns {{controls: Array, fields: Array, buttons: Array}}
+   */
+  function parseControls(group) {
+    var controls = [];
     var fields = [];
-    for (var fieldKey in group) {
-      if (fieldKey === 'label') continue;
-      var arr = group[fieldKey];
-      fields.push({key: fieldKey, type: arr[0], label: arr[1], opts: arr[2]});
+    var buttons = [];
+    for (var key in group) {
+      if (key === 'label') continue;
+      var arr = group[key];
+      if (arr[0] === 'button') {
+        var button = {key: key, type: 'button', label: arr[1], opts: arr[2] || {}};
+        controls.push(button);
+        buttons.push(button);
+      } else {
+        var field = {key: key, type: arr[0], label: arr[1], opts: arr[2]};
+        controls.push(field);
+        fields.push(field);
+      }
     }
-    return fields;
+    return {controls: controls, fields: fields, buttons: buttons};
   }
 
   function processSettings(data, dirtyFlag) {
@@ -346,8 +414,14 @@ var parasol = (function () {
     for (var key in data) {
       if (key[0] === '_') continue;
       var group = data[key];
-      var fields = parseFields(group);
-      grps.push({id: key, label: group.label || labelFromKey(key), fields: fields});
+      var parsed = parseControls(group);
+      grps.push({
+        id: key,
+        label: group.label || labelFromKey(key),
+        fields: parsed.fields,
+        buttons: parsed.buttons,
+        controls: parsed.controls
+      });
     }
     groups = grps;
     renderNav();
@@ -374,8 +448,14 @@ var parasol = (function () {
       for (var key in data) {
         if (key[0] === '_') continue;
         var group = data[key];
-        var fields = parseFields(group);
-        statusGroups.push({id: key, label: group.label || labelFromKey(key), fields: fields});
+        var parsed = parseControls(group);
+        statusGroups.push({
+          id: key,
+          label: group.label || labelFromKey(key),
+          fields: parsed.fields,
+          buttons: [],
+          controls: parsed.fields
+        });
       }
       if (groups.length > 0) {
         renderForm();
@@ -1169,15 +1249,16 @@ var parasol = (function () {
     for (var si = 0; si < statusGroups.length; si++) {
       var sgrp = statusGroups[si];
       seen[sgrp.id] = true;
-      renderSection(sgrp.id, sgrp.label, sgrp.fields, true, null);
+      renderSection(sgrp.id, sgrp.label, sgrp.controls || sgrp.fields || [], true, null);
     }
     for (var gi = 0; gi < groups.length; gi++) {
       var grp = groups[gi];
+      var controls = grp.controls || grp.fields || [];
       if (seen[grp.id]) {
-        renderSection(grp.id, null, grp.fields, false, grp.id);
+        renderSection(grp.id, null, controls, false, grp.id);
       } else {
         seen[grp.id] = true;
-        renderSection(grp.id, grp.label, grp.fields, false, null);
+        renderSection(grp.id, grp.label, controls, false, null);
       }
     }
   }
@@ -1186,11 +1267,11 @@ var parasol = (function () {
    * Render a details/section block for a group.
    * @param {string} id - group DOM id
    * @param {string|null} label - summary text (null = append to existing details)
-   * @param {Array} fields - field definitions
+   * @param {Array} controls - control definitions in JSON order
    * @param {boolean} disabled - whether fields are read-only
-   * @param {string|null} appendToId - if set, append fields to existing details instead of creating new
+   * @param {string|null} appendToId - if set, append controls to existing details instead of creating new
    */
-  function renderSection(id, label, fields, disabled, appendToId) {
+  function renderSection(id, label, controls, disabled, appendToId) {
     var details;
     if (appendToId) {
       details = document.getElementById(appendToId);
@@ -1203,10 +1284,13 @@ var parasol = (function () {
       details.appendChild(summary);
       configForm.appendChild(details);
     }
-    if (!details || !fields) return;
-    for (var fi = 0; fi < fields.length; fi++) {
-      var fieldEl = createField(id, fields[fi], disabled ? 1 : 0);
-      if (fieldEl) details.appendChild(fieldEl);
+    if (!details || !controls) return;
+    for (var ci = 0; ci < controls.length; ci++) {
+      var control = controls[ci];
+      var el = control.type === 'button'
+        ? createButton(id, control)
+        : createField(id, control, disabled ? 1 : 0);
+      if (el) details.appendChild(el);
     }
   }
 
@@ -1518,6 +1602,40 @@ var parasol = (function () {
     finishUpload(fileFields[au.key], 'Upload cancelled');
   }
 
+  /** Map button options to CSS classes; primary has no variant class. */
+  function buttonClasses(opts) {
+    opts = opts || {};
+    var variant = opts.variant || 'primary';
+    var cls = variant === 'secondary' || variant === 'contrast' ? variant : '';
+    if (opts.outline) cls = cls ? cls + ' outline' : 'outline';
+    return cls;
+  }
+
+  /**
+   * Create a button control for a group.
+   * @param {string} groupId
+   * @param {Object} button - { key, type: 'button', label, opts }
+   * @returns {HTMLElement|null}
+   */
+  function createButton(groupId, button) {
+    if (!button || typeof button !== 'object' || !button.key) return null;
+    var opts = button.opts || {};
+    var container = document.createElement('div');
+    container.className = 'button-control';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'action-' + groupId + '.' + button.key;
+    btn.className = buttonClasses(opts);
+    btn.textContent = button.label;
+    btn.disabled = opts.enabled === false;
+    btn.addEventListener('click', function () {
+      invokeButton(groupId, button.key);
+    });
+    container.appendChild(btn);
+    addHelperText(container, btn.id, opts.help, btn);
+    return container;
+  }
+
   /**
    * Create a DOM element for a settings field.
    * @param {string} namePrefix - group ID (e.g. "wifi")
@@ -1711,6 +1829,12 @@ var parasol = (function () {
     applyAttrs: applyAttrs,
     addHelperText: addHelperText,
     findField: findField,
+    findStatusField: findStatusField,
+    findAnyField: findAnyField,
+    findButton: findButton,
+    parseControls: parseControls,
+    createButton: createButton,
+    buttonClasses: buttonClasses,
     updateUI: updateUI,
     showError: showError,
     clearStatus: clearStatus,
