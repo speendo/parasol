@@ -24,7 +24,16 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm run build
-      - run: python3 scripts/build_showcase.py
+      - run: python3 scripts/build_showcase.py --out-dir _site/demo
+      - name: Redirect site root to /demo/
+        run: |
+          cat > _site/index.html <<'EOF'
+          <!doctype html>
+          <meta charset="utf-8">
+          <meta http-equiv="refresh" content="0; url=demo/">
+          <title>PARASOL demo</title>
+          <a href="demo/">Open the PARASOL demo</a>
+          EOF
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -23,7 +23,7 @@ we do not guarantee wire-format or public API compatibility yet:
 
 ## Quick Start (Browser-side development)
 
-**Try it:** [simulated-device showcase](https://speendo.github.io/parasol/) — works without hardware or a backend.
+**Try it:** [simulated-device showcase](https://speendo.github.io/parasol/demo/) — works without hardware or a backend.
 
 ```bash
 # Install dependencies

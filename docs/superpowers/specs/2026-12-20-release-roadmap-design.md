@@ -65,7 +65,7 @@ explicitly needed (no behavior changes).
 
 ### Docs and install path
 
-- Make the path clear: try the [static showcase](https://speendo.github.io/parasol/)
+- Make the path clear: try the [static showcase](https://speendo.github.io/parasol/demo/)
   → run the demo preview / test server → install from GitHub → use the demo and
   API/WS references.
 - Update README install URLs from `v0.9.0` to `v0.11.0` when the tag exists.
