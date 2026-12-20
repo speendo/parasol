@@ -4,6 +4,8 @@ The single WebSocket endpoint at `/api/events` carries both settings and status
 data, multiplexed by a `type` field (server to client) or `action` field
 (client to server).
 
+> Stability policy: see [Stability](README.md#stability) in the README.
+
 ## Connection
 
 - **URL:** `ws://<device-ip>/api/events`
@@ -78,7 +80,7 @@ no per-client bookkeeping. Only the reply to an `action:"sync"` request
                                             "help": "Network name - 1-32 characters"}],
       "pass":     ["password", "Password", {"value": "",
                                             "attrs": {"maxlength":64},
-                                            "help": "WiFi password - up to 64 characters"}],
+                                            "help": "Wi-Fi password - up to 64 characters"}],
       "mode":     ["select",   "Mode",     {"value": "station",
                                             "options": [["station","Station"],["ap","Access Point"]]}]
     },

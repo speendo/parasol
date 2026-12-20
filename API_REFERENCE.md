@@ -4,6 +4,8 @@ Embedded web configuration UI for ESP32. Register groups and fields in C,
 serve static assets from flash, and push live status updates over WebSocket —
 all from firmware.
 
+> Stability policy: see [Stability](README.md#stability) in the README.
+
 ## Table of Contents
 
 - [Quick Start](#quick-start)
@@ -420,7 +422,7 @@ static const prsl_field_opts_t mode_field_opts = {
     .on_set = on_mode_change,
     .help   = "Operating mode",
 };
-prsl_add_field_opts(PRSL_SELECT, "wifi", "mode", "WiFi Mode",
+prsl_add_field_opts(PRSL_SELECT, "wifi", "mode", "Wi-Fi Mode",
     mode_opts, 3,
     &mode_field_opts);
 

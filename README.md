@@ -9,6 +9,18 @@ handles dirty tracking, syncs changes via WebSocket, and streams file uploads
 - Modern browser with `light-dark()` and CSS nesting support (recent Chrome, Firefox, Safari, Edge)
 - ESP32 running PARASOL firmware, **or** the Python test server for development
 
+## Stability
+
+PARASOL is pre-1.0. We aim for stability and avoid churn, but
+we do not guarantee wire-format or public API compatibility yet:
+
+- Minor releases (`0.Y.0`) may include breaking wire-format or public API
+  changes when a bug, quirk, or correctness fix requires it.
+- Patch releases (`0.Y.Z`) are for fixes and should not intentionally break the
+  wire format or public API.
+- Breaking changes are called out in [`CHANGELOG.md`](CHANGELOG.md) and the
+  upgrade notes.
+
 ## Quick Start (Browser-side development)
 
 **Try it:** [simulated-device showcase](https://speendo.github.io/parasol/) — works without hardware or a backend.
@@ -20,6 +32,9 @@ npm install
 # Start the Python test server
 pip install fastapi uvicorn
 uvicorn test_server.main:app --host 127.0.0.1 --port 8000
+
+# Optional: start the shared demo preview
+PARASOL_DEMO=1 uvicorn test_server.main:app --host 127.0.0.1 --port 8000
 
 # Run tests
 npm test                          # all tests
@@ -37,6 +52,8 @@ npm run build
 |---|---|---|
 | [`API_REFERENCE.md`](API_REFERENCE.md) | ESP32 firmware developers | C API reference with doxygen examples — group registration, field types, save callbacks, dirty check, runtime value access |
 | [`WS_PROTOCOL.md`](WS_PROTOCOL.md) | Developers debugging WebSocket traffic | Message format reference — status, settings, apply, ack, sync, error payloads, recovery |
+| [`examples/demo/README.md`](examples/demo/README.md) | Firmware developers | Complete demo/adaptation guide |
+| [`docs/reference/field-format.md`](docs/reference/field-format.md) | Developers and custom clients | Field array, opts, and status payload format |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Contributors | Living list of open work before/after 1.0, deferred items, and resolved/superseded decisions |
 | [`docs/superpowers/specs/2026-06-18-unified-settings-design.md`](docs/superpowers/specs/2026-06-18-unified-settings-design.md) | Contributors | Full architecture spec, API contract, JSON wire format, state machine *(internal design artifact — may reference superseded APIs)* |
 
@@ -46,11 +63,16 @@ Add to `platformio.ini`:
 
 ```ini
 ; Tarball — clean, minimal (recommended):
-lib_deps = https://github.com/speendo/parasol/releases/download/v0.9.0/parasol-v0.9.0.tar.gz
+lib_deps = https://github.com/speendo/parasol/releases/download/v0.11.0/parasol-v0.11.0.tar.gz
 
 ; Git — full repo (for development):
-lib_deps = https://github.com/speendo/parasol.git#v0.9.0
+lib_deps = https://github.com/speendo/parasol.git#v0.11.0
 ```
+
+> **Arduino IDE:** install `ESPAsyncWebServer` (the `esp32async` fork) through
+> Library Manager and let it resolve `AsyncTCP`; cJSON comes from the
+> Arduino-ESP32 core. PlatformIO is recommended for examples and reproducible
+> builds; a full Arduino IDE recipe is planned for a later release.
 
 > **Assets:** default `prsl_assets.h`/`prsl_assets.c` (gzip of the minified UI,
 > config-injected) are committed under `src/` and auto-compiled by PlatformIO
@@ -69,6 +91,17 @@ lib_deps = https://github.com/speendo/parasol.git#v0.9.0
 > Regenerate assets after editing.
 >
 > **Dependencies:** list only ESPAsyncWebServer (the actively maintained `esp32async` fork — me-no-dev's original is archived) in `lib_deps`. Do **not** list cJSON — it ships inside the Arduino-ESP32 core (ESP-IDF's `json` component; ESP-IDF CMake users get it via `REQUIRES cJSON`). A separately-installed cJSON package is both unnecessary and harmful: `DaveGamble/cJSON` is not on the PlatformIO registry (unresolvable), and republished copies bundle their own `test.c`/`fuzzing` `main()`s that break the final link. Do **not** list `AsyncTCP` explicitly — the fork resolves its transport transitively. If you pull the superseded `me-no-dev/ESPAsyncWebServer@^3.6` tree (which drags in RP2040 ports), add `lib_ignore = AsyncTCP_RP2040W` to keep the RP2040 transport out of an ESP32 build.
+
+## Upgrading from 0.10
+
+- **UI/CSS:** Blades CSS Pico fork + configurable `colors` in
+  `parasol_config.json`; regenerate assets after customizing config/index.
+- **Client:** footer status row, server-change dialog, same-tab upload
+  suppression; another tab still gets the dialog.
+- **Demo:** `examples/demo`, the shared demo preview (`PARASOL_DEMO=1`), and the
+  static showcase.
+- **Wire:** no new wire-format change is required for 0.11; custom clients from
+  0.9 should also read `## Upgrading from 0.9`.
 
 ## Upgrading from 0.9
 
