@@ -7,6 +7,7 @@ test-deps/_extract/
 test-deps/*.bak/
 test-deps/native/
 test-results/
+_site/
 
 pico CI log.txt
 docs/superpowers/plans/
