@@ -443,6 +443,8 @@ async def events_ws(ws: WebSocket):
 async def api_system_reboot():
     if _uploading:
         return PlainTextResponse("Upload in progress", status_code=409)
+    if demo:
+        await demo.reboot(demo_ctx())
     for client in list(connected):
         try:
             await client.close()

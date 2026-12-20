@@ -16,6 +16,8 @@ SETTINGS = _raw["settings"]
 STATUS = _raw["status"]
 
 MASK = "********"
+PASS_MIN = 8
+PASS_MAX = 63
 COUNTDOWN_STEP = 1.0
 JOIN_DELAY = 1.5
 HOME_IP = "192.168.1.42"
@@ -87,7 +89,7 @@ class DemoRuntime:
             current = ctx.applied.get(key, MASK)
             if not isinstance(value, str) or value == "" or (value and set(value) == {"*"}):
                 return current, None
-            if len(value) < 8:
+            if len(value) < PASS_MIN or len(value) > PASS_MAX:
                 return current, "Password must be 8–63 characters"
             self.password = value
             return MASK, None
@@ -122,16 +124,21 @@ class DemoRuntime:
                     await ctx.message("info", msg)
 
         ssid = ctx.applied.get("wifi.ssid", "")
+        should_join = False
         if ssid == "":
             self._cancel_join()
             self.password = ""
+            ctx.applied["wifi.password"] = ""
             self.wifi, self.home_ip, self.rssi = "Idle", "—", 0
             self._sync_status(ctx)
             await ctx.message("info", "Wi-Fi cleared")
         elif not self.password:
             await ctx.message("warning", "Enter a Wi-Fi password")
         elif ssid != self.saved.get("wifi.ssid") or self.password != self.saved_password:
-            self._schedule_join(ssid, ctx)
+            # Snapshot before scheduling the async join: scheduling first can
+            # let the join task set "Joining" before saved_wifi is captured
+            # (especially when a demo message awaits below).
+            should_join = True
 
         if ctx.applied.get("file.contents") is not None:
             ctx.applied["file.notes"] = "notes.txt"
@@ -154,6 +161,8 @@ class DemoRuntime:
             self._change_count += 1
             ctx.applied["owner.email"] = "changed%d@example.com" % self._change_count
             await ctx.message("info", "Simulated a server change to Owner email")
+        if should_join:
+            self._schedule_join(ssid, ctx)
         return simulate
 
     async def upload_end(self, name, body, ctx):
@@ -163,14 +172,23 @@ class DemoRuntime:
         await ctx.broadcast()
         await ctx.message("info", "notes.txt uploaded — Save to keep")
 
-    async def reset(self, ctx):
-        self._cancel_join()
+    def _restore_saved(self, ctx):
         ctx.applied.clear()
         ctx.applied.update(self.saved)
         self.password = self.saved_password
         self.wifi, self.home_ip, self.rssi = self.saved_wifi
         self._sync_status(ctx)
         ctx.set_dirty(False)
+
+    async def reset(self, ctx):
+        self._cancel_join()
+        self._restore_saved(ctx)
+        await ctx.message("info",
+                          "Changes discarded — Reset is not a factory reset")
+
+    async def reboot(self, ctx):
+        self._cancel_join()
+        self._restore_saved(ctx)
 
     async def wait_idle(self):
         task = self._join_task

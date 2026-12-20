@@ -1049,6 +1049,11 @@ static esp_err_t on_reset(void) {
 /* Schedule the reboot after the HTTP response has had time to flush; loop()
  * calls esp_restart(). Never call prsl_stop() from a callback. */
 static esp_err_t on_reboot(void) {
+    /* Do not emit countdown messages or a deferred demo dirty push while the
+     * 500 ms reboot delay is draining. */
+    g_demo_dirty_pending = false;
+    g_demo_dirty_at = 0;
+    cancel_join();
     prsl_message(PRSL_MSG_INFO, "Rebooting…");
     Serial.println("Rebooting…");
     g_reboot_at = millis() + REBOOT_DELAY_MS;

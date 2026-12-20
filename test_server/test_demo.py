@@ -92,6 +92,10 @@ def test_apply_masks_password():
     value, msg = demo.apply("wifi.password", "short", ctx)
     assert value == "********"
     assert "8" in msg
+    value, msg = demo.apply("wifi.password", "x" * 64, ctx)
+    assert value == "********"
+    assert "8" in msg
+    assert demo.password == "secret123"
 
 
 def test_status_rssi_drifts():
@@ -140,6 +144,48 @@ def test_save_joins_and_5g_fails():
 
     ctx, _ = asyncio.run(run(""))
     assert ctx.status["device.wifi"] == "Idle"
+
+
+def test_empty_ssid_clears_applied_password():
+    async def run():
+        demo, ctx, _ = seeded()
+        await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": ""}]}}, ctx)
+        assert demo.password == ""
+        assert ctx.applied["wifi.password"] == ""
+        assert ctx.status["device.wifi"] == "Idle"
+    asyncio.run(run())
+
+
+def test_save_snapshots_before_join_when_message_awaits():
+    async def run():
+        demo, ctx, sent = seeded()
+
+        async def slow_message(level, text):
+            sent.append((level, text))
+            await asyncio.sleep(0)
+
+        ctx.message = slow_message
+        ctx.applied["demo.level"] = "info"
+        ctx.applied["demo.text"] = "wait"
+        await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": "HomeNet2"}]}}, ctx)
+        assert demo.saved_wifi == ("Connected", demo_profile.HOME_IP, -55)
+        assert demo.saved["wifi.ssid"] == "HomeNet2"
+        await demo.wait_idle()
+        assert demo.wifi == "Connected"
+        await demo.reset(ctx)
+        assert ctx.status["device.wifi"] == "Connected"
+        assert ("info", "Changes discarded — Reset is not a factory reset") in sent
+    asyncio.run(run())
+
+
+def test_reboot_restores_saved_snapshot():
+    async def run():
+        demo, ctx, _ = seeded()
+        await demo.save({"owner": {"email": ["email", "Email", {"value": "saved@example.com"}]}}, ctx)
+        ctx.applied["owner.email"] = "unsaved@example.com"
+        await demo.reboot(ctx)
+        assert ctx.applied["owner.email"] == "saved@example.com"
+    asyncio.run(run())
 
 
 def test_demo_message_fires_on_save():
