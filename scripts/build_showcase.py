@@ -19,7 +19,10 @@ BANNER = (
     "Simulated device — this is the real Parasol UI with a mock backend. "
     "Nothing leaves your browser. Open DevTools → Console for simulated "
     "serial output. "
-    '<a href="https://github.com/speendo/parasol">Get the code →</a></aside>'
+    '<a href="https://github.com/speendo/parasol">Get the code →</a>'
+    '<br><span id="showcase-wifi-hint">Wi-Fi demo: any non-empty SSID containing '
+    "5g (case-insensitive) fails with “not found”; any other SSID connects after "
+    "the countdown. A password of 8–63 characters is required.</span></aside>"
 )
 
 
