@@ -799,6 +799,26 @@ test.describe('Responsive nav', () => {
     expect(Math.abs(centers.summary - centers.link)).toBeLessThan(2)
   })
 
+  test('inline nav draws a hairline divider between branding and links', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    const sep = await page.evaluate(() => {
+      const el = document.getElementById('nav-list')
+      const cs = getComputedStyle(el)
+      const brand = document.querySelector('header nav > ul:first-child').getBoundingClientRect()
+      const links = el.getBoundingClientRect()
+      return {
+        width: parseFloat(cs.borderLeftWidth),
+        style: cs.borderLeftStyle,
+        gap: links.left - brand.right,
+      }
+    })
+    expect(sep.width).toBeGreaterThanOrEqual(1)
+    expect(sep.style).toBe('solid')
+    expect(sep.gap).toBeGreaterThan(0)
+  })
+
   test('collapsed menu draws a hairline divider above Reboot', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 700 })
     await page.goto('/')
