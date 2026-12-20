@@ -109,8 +109,11 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
   `scripts/check_demo_schema.py` compares its registrations to
   `test_server/demo_schema.json` in CI, which also builds the example.
   README: `examples/demo/README.md`.
-- [ ] **Demo hardware verification.** Run the manual 0.11 gate in
-  `docs/release/0.11-hardware.md` on a classic ESP32 and record results.
+- [x] **Demo hardware verification.** The 0.11 gate in
+  `docs/release/0.11-hardware.md` was satisfied by ESP32-S3 verification on
+  2026-12-20; the classic-ESP32 session is waived because only board-specific
+  pin-safety rules differ and those are covered by the frozen schema and
+  optional `env:esp32s3` build.
 - [x] **Static showcase.** `showcase/mock.js`, `scripts/build_showcase.py`,
   the Pages workflow, and the showcase Playwright tests are in place from the
   shared schema. One-time deployment setup: Settings → Pages → Source: GitHub

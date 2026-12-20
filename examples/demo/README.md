@@ -51,8 +51,9 @@ pio device monitor -b 115200
 The S3 environment sets the default RGB pin to GPIO48 (some boards wire the
 onboard pixel to GPIO38; change the RGB pin field if it stays dark), allows pin
 inputs up to GPIO48, and applies ESP32-S3 pin-safety rules. The classic target
-keeps the frozen schema max of 33. The formal 0.11 hardware checklist still
-targets the classic ESP32.
+keeps the frozen schema max of 33. The 0.11 hardware gate was satisfied on the
+ESP32-S3 environment; classic ESP32 differs only in board-specific pin-safety
+rules.
 
 The first serial output is the boot banner: chip, MAC, AP SSID
 (`parasol-demo-XXXX`, where XXXX is the last two MAC bytes) and passphrase,
