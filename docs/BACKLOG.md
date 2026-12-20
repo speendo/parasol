@@ -6,7 +6,7 @@ outstanding. Add items here instead of leaving them buried in prose.
 
 Legend: `[ ]` open · `[~]` in progress · `[x]` done · `[-]` dropped/superseded
 
-Last updated: 2026-12-19
+Last updated: 2026-12-20
 
 ## 0.10 scope
 
@@ -111,8 +111,10 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
   README: `examples/demo/README.md`.
 - [ ] **Demo hardware verification.** Run the manual 0.11 gate in
   `docs/release/0.11-hardware.md` on a classic ESP32 and record results.
-- [ ] **Static showcase.** Build `showcase/mock.js`, `scripts/build_showcase.py`,
-  the Pages workflow, and the showcase Playwright test from the shared schema.
+- [x] **Static showcase.** `showcase/mock.js`, `scripts/build_showcase.py`,
+  the Pages workflow, and the showcase Playwright tests are in place from the
+  shared schema. One-time deployment setup: Settings → Pages → Source: GitHub
+  Actions; deployment is pending until that is enabled on `main`.
 - [ ] **Stability promise.** Freeze the public API and wire format; document
   semver and the deprecation policy.
 - [ ] **Distribution.** Publish to the PlatformIO Registry (`pio pkg pack`,

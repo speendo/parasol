@@ -11,6 +11,8 @@ handles dirty tracking, syncs changes via WebSocket, and streams file uploads
 
 ## Quick Start (Browser-side development)
 
+**Try it:** [simulated-device showcase](https://speendo.github.io/parasol/) — works without hardware or a backend.
+
 ```bash
 # Install dependencies
 npm install
@@ -23,6 +25,7 @@ uvicorn test_server.main:app --host 127.0.0.1 --port 8000
 npm test              # all tests
 npm run test:unit     # vitest unit tests
 npm run test:e2e      # Playwright e2e tests
+npm run test:e2e:showcase  # static showcase Playwright tests
 
 # Build (minify JS)
 npm run build

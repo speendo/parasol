@@ -4,9 +4,9 @@ A complete classic-ESP32 example that is about the ESP32 itself: it joins a
 Wi-Fi network, drives a mono PWM or RGB WS2812 LED, stores a text note in
 LittleFS, and shows live device status in the Parasol settings UI. It is a
 starting point to adapt, not a product, and it has no login. Prefer to look
-before flashing? The planned [static browser showcase](https://speendo.github.io/parasol/)
-uses the real UI with an in-browser mock backend and cannot show the AP or
-serial console; that deployment lands with the 0.11 showcase pass.
+before flashing? The live [static browser showcase](https://speendo.github.io/parasol/)
+uses the real UI with an in-browser mock backend; it cannot show the AP or
+serial console.
 
 ## What you need
 

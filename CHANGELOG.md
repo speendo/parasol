@@ -6,6 +6,7 @@
 - Client: same-tab uploads apply silently when the form is untouched (intermediate `_meta.uploading` broadcasts are ignored until the upload label changes); an edit during upload opens the dialog, and other tabs still get it.
 - Preview schema: add Demo message controls (Info/Warning/Error radio, text, simulated server change), uptime refresh help, constrained phone input (`pattern`, `inputmode`, `maxlength`, placeholder), and drifting mock RSSI while Connected.
 - Tests: add the demo-mode Playwright config/script (`test:e2e:demo`) and `/api/test/reset-demo`; upload message copy is now “Save to keep”.
+- Static showcase: add `showcase/mock.js` (in-browser mock device with no network calls), `scripts/build_showcase.py` (builds the real UI into `_site/`), a GitHub Actions Pages workflow, and showcase Playwright tests (`test:e2e:showcase`).
 - JS budget: `app.min.js` 23,521 raw / 8,241 gzip vs 8,092 baseline = **+149 gzip**, inside the 8,259 cap.
 - Demo firmware: add the standalone classic-ESP32 `examples/demo` project (schema-matching settings/status registrations, masked Wi-Fi credentials with retry/countdown state machine, NVS + LittleFS persistence, mono PWM/WS2812 LED, Demo message/server-change controls, serial console) plus `scripts/check_demo_schema.py`, pytest drift-guard coverage, a CI example build, README, and `docs/release/0.11-hardware.md`. An optional `esp32s3` PlatformIO environment supports ESP32-S3 DevKitC-1 N16R8 boards with their onboard RGB LED.
 
