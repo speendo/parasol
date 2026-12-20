@@ -3,6 +3,9 @@
   var SCHEMA = window.PARASOL_DEMO_SCHEMA || {settings: {}, status: {}};
   var MASK = "********";
   var AP_PASS = "A1B2-C3D4-E5F6-7A8B";
+  var HOME_IP = "192.168.1.42";
+  var NOT_FOUND = "Failed: not found";
+  var UPLOAD_DELAY = 200;
 
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
@@ -46,18 +49,72 @@
   var uploading = false;
   var demoTimer = null;
   var joinTimers = [];
+  var joinToken = 0;
 
   function clearDemoTimer() {
     if (demoTimer) { clearTimeout(demoTimer); demoTimer = null; }
   }
 
   function cancelJoins() {
+    joinToken++;
     for (var i = 0; i < joinTimers.length; i++) clearTimeout(joinTimers[i]);
     joinTimers = [];
   }
 
+  function recomputeDirty() {
+    if (password !== savedPassword) return true;
+    for (var k in applied) {
+      if (applied[k] !== saved[k]) return true;
+    }
+    return false;
+  }
+
   function scheduleJoin(ssid) {
     cancelJoins();
+    var token = joinToken;
+    wifi = "Joining";
+    home_ip = "—";
+    rssi = 0;
+    syncStatus();
+    broadcastStatus();
+    serial("Wi-Fi: Joining " + ssid);
+    joinTimers.push(setTimeout(function () {
+      if (token !== joinToken) return;
+      dirty = true;
+      broadcastSettings();
+    }, 0));
+    broadcastMessage("info", "Joining " + ssid + " in 5 s…");
+    for (var n = 4; n >= 1; n--) {
+      (function (num, delay) {
+        joinTimers.push(setTimeout(function () {
+          if (token !== joinToken) return;
+          broadcastMessage("info", "Joining " + ssid + " in " + num + " s…");
+        }, delay * 1000));
+      })(n, 5 - n);
+    }
+    joinTimers.push(setTimeout(function () {
+      if (token !== joinToken) return;
+      joinTimers = [];
+      if (ssid.toLowerCase().indexOf("5g") >= 0) {
+        wifi = NOT_FOUND;
+        home_ip = "—";
+        rssi = 0;
+        syncStatus();
+        broadcastStatus();
+        dirty = recomputeDirty();
+        broadcastSettings();
+        broadcastMessage("warning", "Wi-Fi failed: " + ssid + " not found");
+      } else {
+        wifi = "Connected";
+        home_ip = HOME_IP;
+        rssi = -55;
+        syncStatus();
+        broadcastStatus();
+        dirty = recomputeDirty();
+        broadcastSettings();
+        broadcastMessage("info", "Connected to " + ssid);
+      }
+    }, 6500));
   }
 
   function restoreSaved() {
@@ -253,10 +310,7 @@
     for (var mi = 0; mi < messages.length; mi++) {
       broadcastMessage("info", messages[mi]);
     }
-    dirty = false;
-    for (var ak in applied) {
-      if (applied[ak] !== saved[ak]) { dirty = true; break; }
-    }
+    dirty = recomputeDirty();
     if (accepted > 0) broadcastSettings();
   }
 
@@ -327,6 +381,285 @@
     };
   }
 
+  function uploadField(group, key) {
+    var sg = SCHEMA.settings && SCHEMA.settings[group];
+    if (!sg || typeof sg !== "object") return null;
+    var def = sg[key];
+    if (!Array.isArray(def) || def.length < 3 || def[0] !== "file") return null;
+    return def;
+  }
+
+  function parseUploadUrl(url) {
+    var m = /^\/api\/upload\/([^/?]+)\/([^/?]+)(?:\?(.*))?$/.exec(String(url));
+    if (!m) return null;
+    var group, key;
+    try {
+      group = decodeURIComponent(m[1]);
+      key = decodeURIComponent(m[2]);
+    } catch (e) { return null; }
+    var query = {};
+    if (m[3]) {
+      var parts = m[3].split("&");
+      for (var i = 0; i < parts.length; i++) {
+        if (!parts[i]) continue;
+        var eq = parts[i].indexOf("=");
+        var rk = eq < 0 ? parts[i] : parts[i].slice(0, eq);
+        var rv = eq < 0 ? "" : parts[i].slice(eq + 1);
+        var k = decodeURIComponent(rk.replace(/\+/g, " "));
+        try {
+          query[k] = decodeURIComponent(rv.replace(/\+/g, " "));
+        } catch (e) {
+          query[k] = rv;
+        }
+      }
+    }
+    return {group: group, key: key, query: query};
+  }
+
+  function validUploadName(name) {
+    if (!name || name.length >= 128 || name === "." || name === "..") return false;
+    for (var i = 0; i < name.length; i++) {
+      var ch = name.charAt(i);
+      var code = name.charCodeAt(i);
+      if (ch === "/" || ch === "\\" || code < 0x20 || code === 0x7f) return false;
+    }
+    return true;
+  }
+
+  function acceptEntryMatch(entry, name, mime) {
+    if (!entry) return false;
+    if (entry.charAt(0) === ".") {
+      return name.toLowerCase().slice(-entry.length) === entry.toLowerCase();
+    }
+    if (entry === "*/*") return true;
+    if (!mime) return false;
+    if (entry.indexOf("/") < 0) return false;
+    if (entry.charAt(entry.length - 1) === "*") {
+      var prefix = entry.slice(0, -2);
+      if (!prefix) return false;
+      return mime.toLowerCase().indexOf(prefix.toLowerCase()) === 0 &&
+        mime.length > prefix.length && mime.charAt(prefix.length) === "/";
+    }
+    return mime.toLowerCase() === entry.toLowerCase();
+  }
+
+  function acceptMatch(accept, name, mime) {
+    if (!accept) return true;
+    if (!name) return false;
+    var entries = String(accept).split(",");
+    for (var i = 0; i < entries.length; i++) {
+      if (acceptEntryMatch(entries[i].trim(), name, mime)) return true;
+    }
+    return false;
+  }
+
+  function validateUpload(group, key, name, mime, size) {
+    var def = uploadField(group, key);
+    if (!def) return {status: 404, text: "Unknown field"};
+    var opts = def[2] && typeof def[2] === "object" ? def[2] : {};
+    if (!validUploadName(name)) return {status: 400, text: "Invalid name"};
+    if (size === 0) return {status: 400, text: "Empty file"};
+    var maxSize = opts.max_size || 0;
+    if (maxSize && size > maxSize) return {status: 413, text: "File too large"};
+    if (!acceptMatch(opts.accept, name, mime)) {
+      return {status: 415, text: "File type not allowed"};
+    }
+    return {status: 200, text: "OK"};
+  }
+
+  function handlePreflight(u, opts) {
+    if (!uploadField(u.group, u.key)) return response(404, "Unknown field");
+    if (uploading) return response(409, "Upload in progress");
+    var meta;
+    try {
+      meta = JSON.parse(opts && opts.body);
+    } catch (e) {
+      return response(400, "Invalid metadata");
+    }
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+      return response(400, "Invalid metadata");
+    }
+    var name = meta.name;
+    var size = meta.size;
+    var mime = meta.type;
+    if (typeof name !== "string") return response(400, "Invalid metadata");
+    if (typeof size !== "number" || !isFinite(size) || Math.floor(size) !== size ||
+        size <= 0 || size >= 4294967296) {
+      return response(400, "Invalid metadata");
+    }
+    if (mime !== undefined && mime !== null) {
+      if (typeof mime !== "string") return response(400, "Invalid metadata");
+      if (mime === "") mime = null;
+    } else {
+      mime = null;
+    }
+    var res = validateUpload(u.group, u.key, name, mime, size);
+    return response(res.status, res.text);
+  }
+
+  function FakeXMLHttpRequest() {
+    this.upload = {};
+    this.status = 0;
+    this.responseText = "";
+    this.onload = null;
+    this.onerror = null;
+    this.onabort = null;
+    this._headers = {};
+    this._method = "";
+    this._url = "";
+    this._started = false;
+    this._completed = false;
+    this._aborted = false;
+    this._uploadingOwned = false;
+    this._timers = [];
+    this._reader = null;
+  }
+  FakeXMLHttpRequest.prototype.open = function (method, url) {
+    this._method = String(method).toUpperCase();
+    this._url = String(url);
+    this._headers = {};
+    this.status = 0;
+    this.responseText = "";
+    this.upload = this.upload || {};
+    this._started = false;
+    this._completed = false;
+    this._aborted = false;
+    this._uploadingOwned = false;
+    this._timers = [];
+    this._reader = null;
+  };
+  FakeXMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    this._headers[String(name).toLowerCase()] = String(value);
+  };
+  FakeXMLHttpRequest.prototype._clearTimers = function () {
+    for (var i = 0; i < this._timers.length; i++) {
+      clearTimeout(this._timers[i]);
+      clearInterval(this._timers[i]);
+    }
+    this._timers = [];
+  };
+  FakeXMLHttpRequest.prototype._fail = function (code, text) {
+    this.status = code;
+    this.responseText = text;
+    this._completed = true;
+    if (this.onload) this.onload({});
+  };
+  FakeXMLHttpRequest.prototype.send = function (file) {
+    var self = this;
+    this._started = true;
+    var u = parseUploadUrl(this._url);
+    if (!u) { this._fail(404, "Not Found"); return; }
+    if ((this._headers["content-type"] || "") !== "application/octet-stream") {
+      this._fail(415, "Expected application/octet-stream");
+      return;
+    }
+    if (!uploadField(u.group, u.key)) { this._fail(404, "Unknown field"); return; }
+    if (uploading) { this._fail(409, "Upload in progress"); return; }
+    var name = u.query.name !== undefined ? u.query.name : "upload";
+    var type = u.query.type !== undefined ? u.query.type : "";
+    var size = file && typeof file.size === "number" ? file.size : 0;
+    var res = validateUpload(u.group, u.key, name, type || null, size);
+    if (res.status !== 200) { this._fail(res.status, res.text); return; }
+
+    uploading = true;
+    this._uploadingOwned = true;
+    broadcastSettings();
+
+    var steps = 10;
+    var step = 0;
+    var progressTimer = setInterval(function () {
+      if (self._aborted || self._completed) return;
+      if (step < steps) step++;
+      var loaded = Math.round(size * step / steps);
+      if (self.upload && self.upload.onprogress) {
+        self.upload.onprogress({loaded: loaded, total: size, lengthComputable: true});
+      }
+    }, UPLOAD_DELAY / steps);
+    this._timers.push(progressTimer);
+
+    var delayDone = false;
+    var readerDone = false;
+    var text = "";
+    function maybeComplete() {
+      if (self._aborted || self._completed) return;
+      if (!delayDone || !readerDone) return;
+      self._complete(text, name, size);
+    }
+    var reader = new FileReader();
+    this._reader = reader;
+    reader.onload = function () {
+      if (self._aborted || self._completed) return;
+      text = String(reader.result == null ? "" : reader.result);
+      readerDone = true;
+      maybeComplete();
+    };
+    reader.onerror = function () {
+      if (self._aborted || self._completed) return;
+      text = "";
+      readerDone = true;
+      maybeComplete();
+    };
+    try {
+      reader.readAsText(file);
+    } catch (e) {
+      if (!self._aborted && !self._completed) {
+        text = "";
+        readerDone = true;
+        maybeComplete();
+      }
+    }
+    this._timers.push(setTimeout(function () {
+      if (self._aborted || self._completed) return;
+      delayDone = true;
+      maybeComplete();
+    }, UPLOAD_DELAY));
+  };
+  FakeXMLHttpRequest.prototype._complete = function (text, name, size) {
+    if (this._aborted || this._completed) return;
+    this._completed = true;
+    this._clearTimers();
+    if (this._reader) {
+      this._reader.onload = null;
+      this._reader.onerror = null;
+      this._reader = null;
+    }
+    if (this.upload && this.upload.onprogress) {
+      this.upload.onprogress({loaded: size, total: size, lengthComputable: true});
+    }
+    uploading = false;
+    this._uploadingOwned = false;
+    applied["file.contents"] = String(text).slice(0, 2048);
+    applied["file.notes"] = "notes.txt (pending)";
+    dirty = true;
+    broadcastSettings();
+    broadcastMessage("info", "notes.txt uploaded — Save to keep");
+    serial("Uploaded " + name + " (" + size + " bytes) — Save to keep");
+    this.status = 200;
+    this.responseText = "OK";
+    if (this.onload) this.onload({});
+  };
+  FakeXMLHttpRequest.prototype.abort = function () {
+    if (!this._started || this._completed || this._aborted) return;
+    this._aborted = true;
+    this._clearTimers();
+    if (this._reader) {
+      this._reader.onload = null;
+      this._reader.onerror = null;
+      try {
+        if (this._reader.readyState === 1) this._reader.abort();
+      } catch (e) {}
+      this._reader = null;
+    }
+    if (this._uploadingOwned) {
+      this._uploadingOwned = false;
+      uploading = false;
+      broadcastSettings();
+    }
+    serial("Upload ABORT");
+    if (this.onabort) this.onabort({});
+  };
+  window.XMLHttpRequest = FakeXMLHttpRequest;
+
   function handleSave(opts) {
     if (uploading) return response(409, "Upload in progress");
     clearDemoTimer();
@@ -380,6 +713,7 @@
       home_ip = "—";
       rssi = 0;
       syncStatus();
+      broadcastStatus();
     }
 
     var hasContents = applied["file.contents"] !== undefined &&
@@ -461,6 +795,10 @@
     if (method === "POST" && url === "/api/settings/save") return handleSave(opts);
     if (method === "POST" && url === "/api/settings/reset") return handleReset();
     if (method === "POST" && url === "/api/system/reboot") return handleReboot();
+    if (method === "POST") {
+      var u = parseUploadUrl(url);
+      if (u) return handlePreflight(u, opts);
+    }
     return response(404, "Not Found");
   }
 
