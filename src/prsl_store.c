@@ -3,21 +3,74 @@
 #include <stdlib.h>
 #include <string.h>
 
+static char *dup_string(const char *s) {
+    size_t len = strlen(s) + 1;
+    char *copy = malloc(len);
+    if (copy) memcpy(copy, s, len);
+    return copy;
+}
+
+static bool valid_button_variant(prsl_button_variant_t variant) {
+    return variant == PRSL_BUTTON_PRIMARY ||
+           variant == PRSL_BUTTON_SECONDARY ||
+           variant == PRSL_BUTTON_CONTRAST;
+}
+
+/* Caller holds the store mutex. */
+static bool control_key_exists(prsl_store_t *store, const char *group_id,
+                               const char *key) {
+    for (int i = 0; i < store->count; i++) {
+        if (strcmp(store->fields[i].group_id, group_id) == 0 &&
+            strcmp(store->fields[i].key, key) == 0)
+            return true;
+    }
+    for (int i = 0; i < store->button_count; i++) {
+        if (strcmp(store->buttons[i].group_id, group_id) == 0 &&
+            strcmp(store->buttons[i].key, key) == 0)
+            return true;
+    }
+    return false;
+}
+
+/* Caller holds the store mutex. */
+static int next_control_order(prsl_store_t *store, const char *group_id) {
+    int next = 0;
+    for (int i = 0; i < store->count; i++) {
+        if (strcmp(store->fields[i].group_id, group_id) == 0 &&
+            store->fields[i].order >= next)
+            next = store->fields[i].order + 1;
+    }
+    for (int i = 0; i < store->button_count; i++) {
+        if (strcmp(store->buttons[i].group_id, group_id) == 0 &&
+            store->buttons[i].order >= next)
+            next = store->buttons[i].order + 1;
+    }
+    return next;
+}
+
 esp_err_t prsl_store_init(prsl_store_t *store) {
     if (!store) return ESP_ERR_INVALID_ARG;
     memset(store, 0, sizeof(*store));
     store->capacity = 16;
     store->fields = calloc(store->capacity, sizeof(prsl_field_t));
     if (!store->fields) return ESP_ERR_NO_MEM;
+    store->button_capacity = 4;
+    store->buttons = calloc(store->button_capacity, sizeof(prsl_button_t));
+    if (!store->buttons) {
+        free(store->fields);
+        return ESP_ERR_NO_MEM;
+    }
     store->group_capacity = 4;
     store->groups = calloc(store->group_capacity, sizeof(prsl_group_meta_t));
     if (!store->groups) {
+        free(store->buttons);
         free(store->fields);
         return ESP_ERR_NO_MEM;
     }
     store->mutex = xSemaphoreCreateRecursiveMutex();
     if (!store->mutex) {
         free(store->groups);
+        free(store->buttons);
         free(store->fields);
         return ESP_ERR_NO_MEM;
     }
@@ -30,20 +83,30 @@ void prsl_store_deinit(prsl_store_t *store) {
         cJSON_Delete(store->fields[i].value);
         cJSON_Delete(store->fields[i].parsed_attrs);
     }
+    for (int i = 0; i < store->button_count; i++) {
+        free(store->buttons[i].label);
+        free(store->buttons[i].help);
+    }
     if (store->mutex) {
         vSemaphoreDelete(store->mutex);
         store->mutex = NULL;
     }
     free(store->fields);
+    free(store->buttons);
     free(store->groups);
     memset(store, 0, sizeof(*store));
 }
 
 esp_err_t prsl_store_add_field(prsl_store_t *store, const prsl_field_t *field) {
     if (!store || !field) return ESP_ERR_INVALID_ARG;
+    if (!field->group_id || !field->key) return ESP_ERR_INVALID_ARG;
     if (field->type == PRSL_FILE && !field->on_upload) return ESP_ERR_INVALID_ARG;
     if (!prsl_store_has_group(store, field->group_id)) return ESP_ERR_NOT_FOUND;
     xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    if (control_key_exists(store, field->group_id, field->key)) {
+        xSemaphoreGiveRecursive(store->mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
     if (store->count >= store->capacity) {
         int new_cap = store->capacity * 2;
         prsl_field_t *new_fields = realloc(store->fields, new_cap * sizeof(prsl_field_t));
@@ -55,6 +118,7 @@ esp_err_t prsl_store_add_field(prsl_store_t *store, const prsl_field_t *field) {
         store->capacity = new_cap;
     }
     store->fields[store->count] = *field;
+    store->fields[store->count].order = next_control_order(store, field->group_id);
     store->fields[store->count].value = NULL;
 
     /* Parse attrs once, cache for serialization */
@@ -95,6 +159,149 @@ esp_err_t prsl_store_add_file_field(prsl_store_t *store, const char *group_id,
     f.help = opts->help ? opts->help : "";
     f.attrs = opts->attrs ? opts->attrs : "";
     return prsl_store_add_field(store, &f);
+}
+
+esp_err_t prsl_store_add_button(prsl_store_t *store, const char *group_id,
+                                const char *key, const char *label,
+                                const prsl_button_opts_t *opts) {
+    if (!store || !group_id || !group_id[0] || !key || !key[0] ||
+        !label || !label[0] || !opts || !opts->on_press)
+        return ESP_ERR_INVALID_ARG;
+    if (!valid_button_variant(opts->variant)) return ESP_ERR_INVALID_ARG;
+    if (!prsl_store_has_group(store, group_id)) return ESP_ERR_NOT_FOUND;
+    const char *help_src = opts->help ? opts->help : "";
+    xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    if (control_key_exists(store, group_id, key)) {
+        xSemaphoreGiveRecursive(store->mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    char *label_copy = dup_string(label);
+    char *help_copy = dup_string(help_src);
+    if (!label_copy || !help_copy) {
+        free(label_copy);
+        free(help_copy);
+        xSemaphoreGiveRecursive(store->mutex);
+        return ESP_ERR_NO_MEM;
+    }
+    if (store->button_count >= store->button_capacity) {
+        int new_cap = store->button_capacity * 2;
+        prsl_button_t *new_buttons = realloc(store->buttons,
+                                             new_cap * sizeof(prsl_button_t));
+        if (!new_buttons) {
+            free(label_copy);
+            free(help_copy);
+            xSemaphoreGiveRecursive(store->mutex);
+            return ESP_ERR_NO_MEM;
+        }
+        store->buttons = new_buttons;
+        store->button_capacity = new_cap;
+    }
+    prsl_button_t *b = &store->buttons[store->button_count];
+    memset(b, 0, sizeof(*b));
+    b->group_id = group_id;
+    b->key = key;
+    b->label = label_copy;
+    b->help = help_copy;
+    b->on_press = opts->on_press;
+    b->variant = opts->variant;
+    b->outline = opts->outline;
+    b->disabled = opts->disabled;
+    b->order = next_control_order(store, group_id);
+    store->button_count++;
+    xSemaphoreGiveRecursive(store->mutex);
+    return ESP_OK;
+}
+
+prsl_button_t *prsl_store_find_button(prsl_store_t *store, const char *group_id,
+                                      const char *key) {
+    if (!store || !group_id || !key) return NULL;
+    xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    prsl_button_t *found = NULL;
+    for (int i = 0; i < store->button_count; i++) {
+        if (strcmp(store->buttons[i].group_id, group_id) == 0 &&
+            strcmp(store->buttons[i].key, key) == 0) {
+            found = &store->buttons[i];
+            break;
+        }
+    }
+    xSemaphoreGiveRecursive(store->mutex);
+    return found;
+}
+
+esp_err_t prsl_store_set_button_state(prsl_store_t *store, const char *group_id,
+                                      const char *key,
+                                      const prsl_button_state_t *state) {
+    if (!store || !group_id || !key || !state || !state->label)
+        return ESP_ERR_INVALID_ARG;
+    if (!valid_button_variant(state->variant)) return ESP_ERR_INVALID_ARG;
+    const char *help_src = state->help ? state->help : "";
+    char *label_copy = dup_string(state->label);
+    char *help_copy = dup_string(help_src);
+    if (!label_copy || !help_copy) {
+        free(label_copy);
+        free(help_copy);
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    prsl_button_t *b = NULL;
+    for (int i = 0; i < store->button_count; i++) {
+        if (strcmp(store->buttons[i].group_id, group_id) == 0 &&
+            strcmp(store->buttons[i].key, key) == 0) {
+            b = &store->buttons[i];
+            break;
+        }
+    }
+    if (!b) {
+        free(label_copy);
+        free(help_copy);
+        xSemaphoreGiveRecursive(store->mutex);
+        return ESP_ERR_NOT_FOUND;
+    }
+    char *old_label = b->label;
+    char *old_help = b->help;
+    b->label = label_copy;
+    b->help = help_copy;
+    b->variant = state->variant;
+    b->outline = state->outline;
+    b->disabled = !state->enabled;
+    free(old_label);
+    free(old_help);
+    xSemaphoreGiveRecursive(store->mutex);
+    return ESP_OK;
+}
+
+prsl_button_press_t prsl_store_press_button(prsl_store_t *store,
+                                            const char *group_id, const char *key) {
+    if (!store || !group_id || !key) return PRSL_BUTTON_PRESS_INVALID;
+    xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    prsl_button_t *b = NULL;
+    for (int i = 0; i < store->button_count; i++) {
+        if (strcmp(store->buttons[i].group_id, group_id) == 0 &&
+            strcmp(store->buttons[i].key, key) == 0) {
+            b = &store->buttons[i];
+            break;
+        }
+    }
+    if (!b) {
+        xSemaphoreGiveRecursive(store->mutex);
+        return PRSL_BUTTON_PRESS_UNKNOWN;
+    }
+    if (b->disabled) {
+        xSemaphoreGiveRecursive(store->mutex);
+        return PRSL_BUTTON_PRESS_DISABLED;
+    }
+    if (b->running) {
+        xSemaphoreGiveRecursive(store->mutex);
+        return PRSL_BUTTON_PRESS_BUSY;
+    }
+    b->running = true;
+    prsl_button_cb_t cb = b->on_press;
+    xSemaphoreGiveRecursive(store->mutex);
+    esp_err_t err = cb ? cb() : ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    b->running = false;
+    xSemaphoreGiveRecursive(store->mutex);
+    return err == ESP_OK ? PRSL_BUTTON_PRESS_OK : PRSL_BUTTON_PRESS_FAILED;
 }
 
 prsl_field_t *prsl_store_find(prsl_store_t *store, const char *group_id, const char *key) {

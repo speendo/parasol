@@ -29,9 +29,32 @@ typedef struct {
     uint32_t idle_timeout_ms;     /* PRSL_FILE only; 0 = default */
     const char *(*options)[2]; /* points to static array of [value,label] pairs */
     int option_count;
+    int order;                 /* per-group registration order */
     cJSON *parsed_attrs;       /* pre-parsed attrs JSON (RAM), NULL if none */
     cJSON *value;              /* cJSON value node (RAM) */
 } prsl_field_t;
+
+typedef struct {
+    const char *group_id;
+    const char *key;
+    char *label;               /* heap copy */
+    char *help;                /* heap copy, never NULL */
+    prsl_button_cb_t on_press;
+    prsl_button_variant_t variant;
+    bool outline;
+    bool disabled;
+    bool running;              /* internal: press in progress */
+    int order;                 /* per-group registration order */
+} prsl_button_t;
+
+typedef enum {
+    PRSL_BUTTON_PRESS_OK,
+    PRSL_BUTTON_PRESS_INVALID,
+    PRSL_BUTTON_PRESS_UNKNOWN,
+    PRSL_BUTTON_PRESS_DISABLED,
+    PRSL_BUTTON_PRESS_BUSY,
+    PRSL_BUTTON_PRESS_FAILED
+} prsl_button_press_t;
 
 typedef struct {
     const char *group_id;
@@ -42,6 +65,9 @@ typedef struct prsl_store_s {
     prsl_field_t *fields;
     int count;
     int capacity;
+    prsl_button_t *buttons;
+    int button_count;
+    int button_capacity;
     bool dirty;
     prsl_group_meta_t *groups;
     int group_count;
@@ -62,6 +88,17 @@ esp_err_t prsl_store_add_field(prsl_store_t *store, const prsl_field_t *field);
 esp_err_t prsl_store_add_file_field(prsl_store_t *store, const char *group_id,
                                     const char *key, const char *label,
                                     const prsl_file_opts_t *opts);
+/** @brief Register a button. opts and opts->on_press are required. */
+esp_err_t prsl_store_add_button(prsl_store_t *store, const char *group_id,
+                                const char *key, const char *label,
+                                const prsl_button_opts_t *opts);
+prsl_button_t *prsl_store_find_button(prsl_store_t *store, const char *group_id,
+                                      const char *key);
+esp_err_t prsl_store_set_button_state(prsl_store_t *store, const char *group_id,
+                                      const char *key,
+                                      const prsl_button_state_t *state);
+prsl_button_press_t prsl_store_press_button(prsl_store_t *store,
+                                            const char *group_id, const char *key);
 const char *prsl_store_get_label(prsl_store_t *store, const char *group_id);
 prsl_field_t *prsl_store_find(prsl_store_t *store, const char *group_id, const char *key);
 /** @brief Store a cJSON value. Takes ownership of @p value (caller must NOT free). */

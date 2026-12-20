@@ -179,6 +179,42 @@ typedef struct {
     const char    *attrs;
 } prsl_field_opts_t;
 
+/** @brief Supported button appearance variants. */
+typedef enum {
+    PRSL_BUTTON_PRIMARY = 0,
+    PRSL_BUTTON_SECONDARY,
+    PRSL_BUTTON_CONTRAST
+} prsl_button_variant_t;
+
+/** @brief Called when a button is invoked.
+ *  @return ESP_OK when the action started, anything else rejects the press. */
+typedef esp_err_t (*prsl_button_cb_t)(void);
+
+/** @brief Per-button registration options.
+ *  @var on_press Required handler.
+ *  @var help     NULL is stored/displayed as "".
+ *  @var variant  Default (zero) is PRSL_BUTTON_PRIMARY.
+ *  @var outline  Optional outline modifier.
+ *  @var disabled Initial disabled state; false = enabled. */
+typedef struct {
+    prsl_button_cb_t on_press;
+    const char *help;
+    prsl_button_variant_t variant;
+    bool outline;
+    bool disabled;
+} prsl_button_opts_t;
+
+/** @brief Runtime button state for prsl_set_button().
+ *  @var label Required.
+ *  @var help  NULL is stored/displayed as "". */
+typedef struct {
+    const char *label;
+    const char *help;
+    prsl_button_variant_t variant;
+    bool outline;
+    bool enabled;
+} prsl_button_state_t;
+
 /* ── Group registration ────────────────────────────────────── */
 
 /** @brief Register a group before adding fields to it.
@@ -210,6 +246,19 @@ esp_err_t prsl_add_file_field(const char *group_id, const char *key,
 
 /** @brief True while a file upload is in progress (any file field). */
 bool prsl_is_uploading(void);
+
+/* ── Button registration ───────────────────────────────────── */
+
+/** @brief Register a one-shot button in an existing group.
+ *  opts and opts->on_press are required. The key is unique across fields
+ *  and buttons in the group. A button has no value and never affects dirty
+ *  state, Save, or Reset. */
+esp_err_t prsl_add_button(const char *group_id, const char *key,
+                          const char *label, const prsl_button_opts_t *opts);
+
+/** @brief Replace a button's runtime label, help, appearance, and enabled state. */
+esp_err_t prsl_set_button(const char *group_id, const char *key,
+                          const prsl_button_state_t *state);
 
 /* ── Dirty ─────────────────────────────────────────────────── */
 

@@ -251,8 +251,10 @@ void test_field_at_bounds(void) {
 
 void test_capacity_growth_fields(void) {
     prsl_store_add_group(&store, "g", "G");
-    prsl_field_t f = make_field("g", "k", PRSL_TEXT, false);
+    char keys[32][16];
     for (int i = 0; i < 32; i++) {
+        snprintf(keys[i], sizeof(keys[i]), "k%d", i);
+        prsl_field_t f = make_field("g", keys[i], PRSL_TEXT, false);
         TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f));
     }
     TEST_ASSERT_GREATER_OR_EQUAL(32, store.count);
@@ -464,6 +466,100 @@ void test_store_get_bool_missing_and_wrong_type(void) {
     prsl_store_deinit(&s);
 }
 
+static int press_calls;
+/* Host stub lacks ESP_FAIL; use the same fallback as check_headers.sh. */
+#ifndef ESP_FAIL
+#define ESP_FAIL (-5)
+#endif
+static esp_err_t press_ok(void) { press_calls++; return ESP_OK; }
+static esp_err_t press_fail(void) { press_calls++; return ESP_FAIL; }
+
+static prsl_button_press_t reentry_result;
+static esp_err_t press_reentrant(void) {
+    press_calls++;
+    reentry_result = prsl_store_press_button(&store, "led", "blink");
+    return ESP_OK;
+}
+
+void test_button_add_and_order(void) {
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_group(&store, "led", "LED"));
+    prsl_field_t f = make_field("led", "pin", PRSL_NUMBER, false);
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f));
+    prsl_button_opts_t o = { .on_press = press_ok, .help = "Blink" };
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_button(&store, "led", "blink", "Blink", &o));
+    TEST_ASSERT_EQUAL(1, store.buttons[0].order);
+    TEST_ASSERT_EQUAL_STRING("Blink", store.buttons[0].label);
+    TEST_ASSERT_FALSE(store.buttons[0].disabled);
+    /* duplicate key against a field or button is rejected */
+    prsl_button_opts_t o2 = { .on_press = press_ok };
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+        prsl_store_add_button(&store, "led", "pin", "Dup", &o2));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+        prsl_store_add_button(&store, "led", "blink", "Dup", &o2));
+    /* buttons and fields cannot collide in the other direction */
+    prsl_field_t fdup = make_field("led", "blink", PRSL_TEXT, false);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, prsl_store_add_field(&store, &fdup));
+}
+
+void test_button_state_copies_strings(void) {
+    prsl_store_add_group(&store, "led", "LED");
+    prsl_button_opts_t o = { .on_press = press_ok, .help = "start" };
+    prsl_store_add_button(&store, "led", "blink", "Blink", &o);
+    char label[16] = "Pause", help[16] = "wait";
+    prsl_button_state_t s = { label, help, PRSL_BUTTON_SECONDARY, true, false };
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_set_button_state(&store, "led", "blink", &s));
+    label[0] = 'X'; help[0] = 'X';
+    prsl_button_t *b = prsl_store_find_button(&store, "led", "blink");
+    TEST_ASSERT_EQUAL_STRING("Pause", b->label);
+    TEST_ASSERT_EQUAL_STRING("wait", b->help);
+    TEST_ASSERT_TRUE(b->disabled);
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_SECONDARY, b->variant);
+}
+
+void test_button_press_states(void) {
+    prsl_store_add_group(&store, "led", "LED");
+    prsl_button_opts_t o = { .on_press = press_ok, .disabled = true };
+    prsl_store_add_button(&store, "led", "blink", "Blink", &o);
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_DISABLED,
+        prsl_store_press_button(&store, "led", "blink"));
+    prsl_button_state_t s = { "Blink", "", PRSL_BUTTON_PRIMARY, false, true };
+    prsl_store_set_button_state(&store, "led", "blink", &s);
+    press_calls = 0;
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_OK,
+        prsl_store_press_button(&store, "led", "blink"));
+    TEST_ASSERT_EQUAL(1, press_calls);
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_UNKNOWN,
+        prsl_store_press_button(&store, "led", "nope"));
+}
+
+void test_button_press_reentrant_busy(void) {
+    prsl_store_add_group(&store, "led", "LED");
+    prsl_button_opts_t o = { .on_press = press_reentrant };
+    prsl_store_add_button(&store, "led", "blink", "Blink", &o);
+    press_calls = 0;
+    reentry_result = PRSL_BUTTON_PRESS_UNKNOWN;
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_OK,
+        prsl_store_press_button(&store, "led", "blink"));
+    TEST_ASSERT_EQUAL(1, press_calls);
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_BUSY, reentry_result);
+}
+
+void test_button_press_failed_clears_running(void) {
+    prsl_store_add_group(&store, "led", "LED");
+    prsl_button_opts_t o = { .on_press = press_fail };
+    prsl_store_add_button(&store, "led", "blink", "Blink", &o);
+    press_calls = 0;
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_FAILED,
+        prsl_store_press_button(&store, "led", "blink"));
+    TEST_ASSERT_EQUAL(1, press_calls);
+    prsl_button_t *b = prsl_store_find_button(&store, "led", "blink");
+    TEST_ASSERT_FALSE(b->running);
+    b->on_press = press_ok;
+    TEST_ASSERT_EQUAL(PRSL_BUTTON_PRESS_OK,
+        prsl_store_press_button(&store, "led", "blink"));
+    TEST_ASSERT_EQUAL(2, press_calls);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_init_deinit);
@@ -510,5 +606,10 @@ int main(void) {
     RUN_TEST(test_store_set_val_unknown_kind_stores_null);
     RUN_TEST(test_store_get_number_missing_and_wrong_type);
     RUN_TEST(test_store_get_bool_missing_and_wrong_type);
+    RUN_TEST(test_button_add_and_order);
+    RUN_TEST(test_button_state_copies_strings);
+    RUN_TEST(test_button_press_states);
+    RUN_TEST(test_button_press_reentrant_busy);
+    RUN_TEST(test_button_press_failed_clears_running);
     return UNITY_END();
 }
