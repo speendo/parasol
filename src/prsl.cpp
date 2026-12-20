@@ -24,6 +24,12 @@ static bool g_initialized = false;
 static char g_get_buf[PRSL_MAX_PATH];
 static volatile bool g_stopping = false;
 
+typedef struct {
+    char body[PRSL_BUTTON_BODY_MAX + 1];
+    size_t len;
+    bool overflow;
+} button_body_t;
+
 bool prsl_is_stopping(void) { return g_stopping; }
 
 /* Reject new work once teardown has begun. */
@@ -31,6 +37,16 @@ static bool stopping_reject(AsyncWebServerRequest *req) {
     if (!g_stopping) return false;
     req->send(503, "text/plain", "Stopping");
     return true;
+}
+
+static void broadcast_patch(cJSON *patch) {
+    if (!patch) return;
+    char *str = cJSON_PrintUnformatted(patch);
+    cJSON_Delete(patch);
+    if (str) {
+        if (g_ws) g_ws->textAll(str);
+        free(str);
+    }
 }
 
 /* ── Upload state ───────────────────────────────────────────── */
@@ -99,6 +115,38 @@ esp_err_t prsl_add_field_opts(prsl_type_t type, const char *group_id, const char
 esp_err_t prsl_add_file_field(const char *group_id, const char *key,
                               const char *label, const prsl_file_opts_t *opts) {
     return prsl_store_add_file_field(&g_store, group_id, key, label, opts);
+}
+
+esp_err_t prsl_add_button(const char *group_id, const char *key,
+                          const char *label, const prsl_button_opts_t *opts) {
+    return prsl_store_add_button(&g_store, group_id, key, label, opts);
+}
+
+esp_err_t prsl_set_button(const char *group_id, const char *key,
+                          const prsl_button_state_t *state) {
+    esp_err_t err = prsl_store_set_button_state(&g_store, group_id, key, state);
+    if (err != ESP_OK) return err;
+    if (g_ws) {
+        xSemaphoreTakeRecursive(g_store.mutex, portMAX_DELAY);
+        cJSON *patch = prsl_json_build_button_patch(&g_store, group_id, key);
+        broadcast_patch(patch);
+        xSemaphoreGiveRecursive(g_store.mutex);
+    }
+    return ESP_OK;
+}
+
+esp_err_t prsl_set_field_options(const char *group_id, const char *key,
+                                 const char *options[][2], int option_count) {
+    esp_err_t err = prsl_store_set_field_options(&g_store, group_id, key,
+                                                  options, option_count);
+    if (err != ESP_OK) return err;
+    if (g_ws) {
+        xSemaphoreTakeRecursive(g_store.mutex, portMAX_DELAY);
+        cJSON *patch = prsl_json_build_options_patch(&g_store, group_id, key);
+        broadcast_patch(patch);
+        xSemaphoreGiveRecursive(g_store.mutex);
+    }
+    return ESP_OK;
 }
 
 /* ── Dirty ─────────────────────────────────────────────────── */
@@ -382,6 +430,67 @@ esp_err_t prsl_init(AsyncWebServer *server, prsl_save_cb_t on_save,
                 xSemaphoreGiveRecursive(g_store.mutex);
                 req->send(500, "text/plain", "Save failed");
             }
+        });
+
+    server->on("/api/button", HTTP_POST,
+        [](AsyncWebServerRequest *req) {
+            if (stopping_reject(req)) {
+                if (req->_tempObject) { free(req->_tempObject); req->_tempObject = NULL; }
+                return;
+            }
+            button_body_t *buf = (button_body_t *)req->_tempObject;
+            req->_tempObject = NULL;
+            if (!buf) {
+                req->send(400, "text/plain", "Invalid request");
+                return;
+            }
+            if (buf->overflow) {
+                free(buf);
+                req->send(400, "text/plain", "Request too large");
+                return;
+            }
+            prsl_button_request_t br;
+            esp_err_t perr = prsl_parse_button_request(buf->body, buf->len, &br);
+            free(buf);
+            if (perr != ESP_OK) {
+                req->send(400, "text/plain", "Invalid request");
+                return;
+            }
+            prsl_button_press_t result =
+                prsl_store_press_button(&g_store, br.group, br.key);
+            int status = prsl_button_press_status(result);
+            const char *msg = status == 200 ? "OK" :
+                              status == 400 ? "Invalid request" :
+                              status == 404 ? "Unknown button" :
+                              status == 409 ? "Button unavailable" :
+                                              "Button failed";
+            req->send(status, "text/plain", msg);
+        }, NULL,
+        [](AsyncWebServerRequest *req, uint8_t *data, size_t len,
+           size_t index, size_t total) {
+            (void)total;
+            if (g_stopping) {
+                if (req->_tempObject) { free(req->_tempObject); req->_tempObject = NULL; }
+                return;
+            }
+            if (index == 0) {
+                if (req->_tempObject) {
+                    free(req->_tempObject);
+                    req->_tempObject = NULL;
+                }
+                button_body_t *fresh = (button_body_t *)calloc(1, sizeof(*fresh));
+                if (!fresh) return;
+                req->_tempObject = fresh;
+            }
+            button_body_t *buf = (button_body_t *)req->_tempObject;
+            if (!buf) return;
+            if (index > PRSL_BUTTON_BODY_MAX || len > PRSL_BUTTON_BODY_MAX - index) {
+                buf->overflow = true;
+                return;
+            }
+            memcpy(buf->body + index, data, len);
+            if (index + len > buf->len) buf->len = index + len;
+            buf->body[buf->len] = '\0';
         });
 
     server->on("/api/settings/reset", HTTP_POST,

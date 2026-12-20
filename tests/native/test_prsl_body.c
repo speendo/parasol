@@ -4,6 +4,7 @@
 #include "prsl_json.h"
 #include "cJSON.h"
 #include <string.h>
+#include <stdio.h>
 
 static prsl_store_t store;
 static int set_calls = 0;
@@ -331,6 +332,95 @@ void test_apply_save_still_applies_normal_field(void) {
     TEST_ASSERT_EQUAL_STRING("MyNet", cJSON_GetStringValue(v));
 }
 
+void test_parse_button_request_valid(void) {
+    const char *json = "{\"group\":\"wifi\",\"key\":\"scan\"}";
+    prsl_button_request_t req;
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_parse_button_request(json, strlen(json), &req));
+    TEST_ASSERT_EQUAL_STRING("wifi", req.group);
+    TEST_ASSERT_EQUAL_STRING("scan", req.key);
+}
+
+void test_parse_button_request_rejects_malformed(void) {
+    const char *json = "{\"group\":\"wifi\",\"key\":\"scan\"";
+    prsl_button_request_t req;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      prsl_parse_button_request(json, strlen(json), &req));
+}
+
+void test_parse_button_request_rejects_bad_fields(void) {
+    prsl_button_request_t req;
+    const char *missing_group = "{\"key\":\"scan\"}";
+    const char *missing_key = "{\"group\":\"wifi\"}";
+    const char *non_string_group = "{\"group\":7,\"key\":\"scan\"}";
+    const char *non_string_key = "{\"group\":\"wifi\",\"key\":[\"scan\"]}";
+    const char *empty_group = "{\"group\":\"\",\"key\":\"scan\"}";
+    const char *empty_key = "{\"group\":\"wifi\",\"key\":\"\"}";
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(missing_group, strlen(missing_group), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(missing_key, strlen(missing_key), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(non_string_group, strlen(non_string_group), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(non_string_key, strlen(non_string_key), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(empty_group, strlen(empty_group), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(empty_key, strlen(empty_key), &req));
+}
+
+void test_parse_button_request_rejects_oversized_fields(void) {
+    char big[PRSL_MAX_PATH + 1];
+    char json[PRSL_BUTTON_BODY_MAX + 64];
+    prsl_button_request_t req;
+    memset(big, 'a', PRSL_MAX_PATH);
+    big[PRSL_MAX_PATH] = '\0';
+
+    int n = snprintf(json, sizeof(json), "{\"group\":\"%s\",\"key\":\"scan\"}", big);
+    TEST_ASSERT_TRUE(n > 0 && (size_t)n < sizeof(json));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      prsl_parse_button_request(json, (size_t)n, &req));
+
+    n = snprintf(json, sizeof(json), "{\"group\":\"wifi\",\"key\":\"%s\"}", big);
+    TEST_ASSERT_TRUE(n > 0 && (size_t)n < sizeof(json));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      prsl_parse_button_request(json, (size_t)n, &req));
+}
+
+void test_parse_button_request_rejects_oversized_body(void) {
+    char json[PRSL_BUTTON_BODY_MAX + 2];
+    const char *base = "{\"group\":\"wifi\",\"key\":\"scan\"}";
+    prsl_button_request_t req;
+    memset(json, ' ', PRSL_BUTTON_BODY_MAX + 1);
+    memcpy(json, base, strlen(base));
+    json[PRSL_BUTTON_BODY_MAX + 1] = '\0';
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(json, PRSL_BUTTON_BODY_MAX + 1, &req));
+}
+
+void test_parse_button_request_rejects_non_object(void) {
+    prsl_button_request_t req;
+    const char *array_json = "[\"wifi\",\"scan\"]";
+    const char *string_json = "\"wifi\"";
+    const char *null_json = "null";
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(array_json, strlen(array_json), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(string_json, strlen(string_json), &req));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_parse_button_request(null_json, strlen(null_json), &req));
+}
+
+void test_button_press_status_mapping(void) {
+    TEST_ASSERT_EQUAL(200, prsl_button_press_status(PRSL_BUTTON_PRESS_OK));
+    TEST_ASSERT_EQUAL(400, prsl_button_press_status(PRSL_BUTTON_PRESS_INVALID));
+    TEST_ASSERT_EQUAL(404, prsl_button_press_status(PRSL_BUTTON_PRESS_UNKNOWN));
+    TEST_ASSERT_EQUAL(409, prsl_button_press_status(PRSL_BUTTON_PRESS_DISABLED));
+    TEST_ASSERT_EQUAL(409, prsl_button_press_status(PRSL_BUTTON_PRESS_BUSY));
+    TEST_ASSERT_EQUAL(500, prsl_button_press_status(PRSL_BUTTON_PRESS_FAILED));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_apply_no_on_set_writes_store);
@@ -349,5 +439,12 @@ int main(void) {
     RUN_TEST(test_apply_skips_file_field);
     RUN_TEST(test_apply_save_skips_file_field);
     RUN_TEST(test_apply_save_still_applies_normal_field);
+    RUN_TEST(test_parse_button_request_valid);
+    RUN_TEST(test_parse_button_request_rejects_malformed);
+    RUN_TEST(test_parse_button_request_rejects_bad_fields);
+    RUN_TEST(test_parse_button_request_rejects_oversized_fields);
+    RUN_TEST(test_parse_button_request_rejects_oversized_body);
+    RUN_TEST(test_parse_button_request_rejects_non_object);
+    RUN_TEST(test_button_press_status_mapping);
     return UNITY_END();
 }

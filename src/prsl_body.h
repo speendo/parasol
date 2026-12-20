@@ -6,6 +6,22 @@
 extern "C" {
 #endif
 
+#define PRSL_BUTTON_BODY_MAX 256
+
+typedef struct {
+    char group[PRSL_MAX_PATH];
+    char key[PRSL_MAX_PATH];
+} prsl_button_request_t;
+
+/** @brief Parse a button invocation body {"group":"...","key":"..."}.
+ *  Rejects non-objects, missing/non-string/empty/oversized fields, and bodies
+ *  longer than PRSL_BUTTON_BODY_MAX. */
+esp_err_t prsl_parse_button_request(const char *json, size_t len,
+                                    prsl_button_request_t *out);
+
+/** @brief Map a button press result to its HTTP status code. */
+int prsl_button_press_status(prsl_button_press_t result);
+
 /** @brief Describes a rejected field. Pointers into body's cJSON strings. */
 typedef struct {
     const char *group_id;  /* NULL if no rejection */

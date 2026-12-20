@@ -3,6 +3,46 @@
 #include <string.h>
 #include <stdio.h>
 
+static bool copy_button_field(cJSON *obj, const char *name, char *out, size_t out_sz) {
+    cJSON *item = cJSON_GetObjectItem(obj, name);
+    if (!item || !cJSON_IsString(item) || !item->valuestring) return false;
+    size_t len = strlen(item->valuestring);
+    if (len == 0 || len >= out_sz) return false;
+    memcpy(out, item->valuestring, len);
+    out[len] = '\0';
+    return true;
+}
+
+esp_err_t prsl_parse_button_request(const char *json, size_t len,
+                                    prsl_button_request_t *out) {
+    if (!json || !out || len > PRSL_BUTTON_BODY_MAX) return ESP_ERR_INVALID_ARG;
+    cJSON *root = cJSON_ParseWithLength(json, len);
+    if (!root) return ESP_ERR_INVALID_ARG;
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
+    prsl_button_request_t parsed = {0};
+    bool ok = copy_button_field(root, "group", parsed.group, sizeof(parsed.group)) &&
+              copy_button_field(root, "key", parsed.key, sizeof(parsed.key));
+    cJSON_Delete(root);
+    if (!ok) return ESP_ERR_INVALID_ARG;
+    *out = parsed;
+    return ESP_OK;
+}
+
+int prsl_button_press_status(prsl_button_press_t result) {
+    switch (result) {
+    case PRSL_BUTTON_PRESS_OK: return 200;
+    case PRSL_BUTTON_PRESS_INVALID: return 400;
+    case PRSL_BUTTON_PRESS_UNKNOWN: return 404;
+    case PRSL_BUTTON_PRESS_DISABLED:
+    case PRSL_BUTTON_PRESS_BUSY: return 409;
+    case PRSL_BUTTON_PRESS_FAILED: return 500;
+    }
+    return 500;
+}
+
 int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejection) {
     int count = 0;
     if (rejection) { rejection->group_id = NULL; rejection->key = NULL; }
