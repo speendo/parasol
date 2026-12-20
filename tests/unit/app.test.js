@@ -383,7 +383,7 @@ describe('createField', () => {
   it('creates text input with attributes', () => {
     var field = window.createField('wifi', {
       key: 'ssid', type: 'text', label: 'SSID',
-      opts: { attrs: { maxlength: '32', placeholder: 'MyNetwork' }, help: 'WiFi network name' },
+      opts: { attrs: { maxlength: '32', placeholder: 'MyNetwork' }, help: 'Wi-Fi network name' },
     })
     expect(field.tagName).toBe('DIV')
     expect(field.querySelector('label').getAttribute('for')).toBe('wifi.ssid')

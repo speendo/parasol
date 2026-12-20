@@ -26,11 +26,11 @@ PARASOL_FAVICON = "/favicon.ico"
 SETTINGS = {
     "wifi": {
         "label": "Wi-Fi",
-        "ssid": ["text", "SSID", {"attrs": {"maxlength": 32, "placeholder": "MyNetwork", "required": True}, "value": "MyNetwork", "help": "WiFi network name — required, 1–32 characters"}],
-        "password": ["password", "Password", {"attrs": {"maxlength": 64, "placeholder": "Enter password", "required": True}, "value": "", "help": "WiFi password — required, up to 64 characters"}],
-        "mode": ["select", "Mode", {"options": [["station", "Station"], ["ap", "Access Point"]], "value": "station", "help": "WiFi operating mode: Station or Access Point"}],
+        "ssid": ["text", "SSID", {"attrs": {"maxlength": 32, "placeholder": "MyNetwork", "required": True}, "value": "MyNetwork", "help": "Wi-Fi network name — required, 1–32 characters"}],
+        "password": ["password", "Password", {"attrs": {"maxlength": 64, "placeholder": "Enter password", "required": True}, "value": "", "help": "Wi-Fi password — required, up to 64 characters"}],
+        "mode": ["select", "Mode", {"options": [["station", "Station"], ["ap", "Access Point"]], "value": "station", "help": "Wi-Fi operating mode: Station or Access Point"}],
         "hidden": ["switch", "Hidden SSID", {"value": False, "help": "Hide network from scans"}],
-        "channel": ["range", "Channel", {"attrs": {"min": 1, "max": 13, "step": 1}, "value": 6, "help": "WiFi channel 1–13"}],
+        "channel": ["range", "Channel", {"attrs": {"min": 1, "max": 13, "step": 1}, "value": 6, "help": "Wi-Fi channel 1–13"}],
     },
     "gpio": {
         "pin": ["number", "Pin Number", {"attrs": {"min": 0, "max": 39, "placeholder": "0"}, "value": 2, "help": "GPIO pin number 0–39"}],

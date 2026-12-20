@@ -37,7 +37,7 @@ test.describe('Form rendering', () => {
   test('helper text is rendered', async ({ page }) => {
     await page.goto('/')
         await expect(page.locator('[name="wifi.ssid"]')).toHaveAttribute('aria-describedby', 'wifi.ssid-helper')
-    await expect(page.locator('#wifi\\.ssid-helper')).toHaveText('WiFi network name — required, 1–32 characters')
+    await expect(page.locator('#wifi\\.ssid-helper')).toHaveText('Wi-Fi network name — required, 1–32 characters')
   })
 
   test('removes aria-busy after settings loaded', async ({ page }) => {

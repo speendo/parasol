@@ -78,11 +78,11 @@ top-level meta keys.
 {
   "_meta": {"dirty": false, "show_reset": true, "show_reboot": true, "uploading": false},
   "wifi": {
-    "ssid":     ["text", "SSID",     {"value": "MyNetwork", "help": "WiFi network name"}],
+    "ssid":     ["text", "SSID",     {"value": "MyNetwork", "help": "Wi-Fi network name"}],
     "password": ["password", "Password", {"value": "", "attrs": {"maxlength": 64}}],
     "mode":     ["select", "Mode",   {"value": "station", "options": [["station","Station"],["ap","Access Point"]]}],
     "hidden":   ["switch", "Hidden SSID", {"value": false, "help": "Hide network from scans"}],
-    "channel":  ["range", "Channel", {"attrs": {"min": 1, "max": 13, "step": 1}, "value": 6, "help": "WiFi channel number"}]
+    "channel":  ["range", "Channel", {"attrs": {"min": 1, "max": 13, "step": 1}, "value": 6, "help": "Wi-Fi channel number"}]
   },
   "gpio": {
     "pin":       ["number", "Pin Number",  {"attrs": {"min": 0, "max": 39}, "value": 2, "help": "GPIO pin number"}],
