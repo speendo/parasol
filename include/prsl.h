@@ -238,6 +238,13 @@ esp_err_t prsl_add_field_opts(prsl_type_t type, const char *group_id, const char
                               const char *options[][2], int option_count,
                               const prsl_field_opts_t *opts);
 
+/** @brief Replace a select, radio, or editable text field's option list.
+ *  The store copies every value and label; the caller's buffer may be
+ *  released immediately. Pass NULL/0 to clear the options. Values must be
+ *  unique; an invalid update leaves the previous options intact. */
+esp_err_t prsl_set_field_options(const char *group_id, const char *key,
+                                 const char *options[][2], int option_count);
+
 /** @brief Register a file field. This is the ONLY registration path for
  *  PRSL_FILE; prsl_add_field(PRSL_FILE, ...) returns ESP_ERR_INVALID_ARG.
  *  @param opts Required; opts->on_upload is required. */

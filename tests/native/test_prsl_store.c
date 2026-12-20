@@ -595,6 +595,125 @@ void test_button_press_survives_reentrant_add(void) {
     TEST_ASSERT_EQUAL(2, press_calls);
 }
 
+void test_set_options_copies_and_clears(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t f = make_field("wifi", "ssid", PRSL_TEXT, false);
+    prsl_store_add_field(&store, &f);
+    char v[16] = "home", l[16] = "Home";
+    const char *opts[][2] = {{v, l}};
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_set_field_options(&store, "wifi", "ssid", opts, 1));
+    prsl_field_t *p = prsl_store_find(&store, "wifi", "ssid");
+    v[0] = 'X'; l[0] = 'X';
+    TEST_ASSERT_EQUAL_STRING("home", p->options[0][0]);
+    TEST_ASSERT_EQUAL_STRING("Home", p->options[0][1]);
+    TEST_ASSERT_TRUE(p->options_owned);
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_set_field_options(&store, "wifi", "ssid", NULL, 0));
+    TEST_ASSERT_EQUAL(0, p->option_count);
+    TEST_ASSERT_TRUE(p->options == NULL);
+    TEST_ASSERT_FALSE(p->options_owned);
+}
+
+void test_set_options_rejects_duplicates_and_keeps_old(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t f = make_field("wifi", "mode", PRSL_SELECT, false);
+    prsl_store_add_field(&store, &f);
+    const char *a[][2] = {{"a", "A"}, {"b", "B"}};
+    const char *bad[][2] = {{"a", "A"}, {"a", "Again"}};
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_set_field_options(&store, "wifi", "mode", a, 2));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "mode", bad, 2));
+    prsl_field_t *p = prsl_store_find(&store, "wifi", "mode");
+    TEST_ASSERT_EQUAL(2, p->option_count);
+    TEST_ASSERT_EQUAL_STRING("b", p->options[1][0]);
+}
+
+void test_set_options_rejects_unsupported_type(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t f = make_field("wifi", "timeout", PRSL_NUMBER, false);
+    prsl_store_add_field(&store, &f);
+    const char *opts[][2] = {{"a", "A"}};
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "timeout", opts, 1));
+    prsl_field_t *p = prsl_store_find(&store, "wifi", "timeout");
+    TEST_ASSERT_EQUAL(0, p->option_count);
+    TEST_ASSERT_NULL(p->options);
+    TEST_ASSERT_FALSE(p->options_owned);
+}
+
+void test_set_options_rejects_status_text(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t f = make_field("wifi", "status", PRSL_TEXT, true);
+    prsl_store_add_field(&store, &f);
+    const char *opts[][2] = {{"a", "A"}};
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "status", opts, 1));
+    prsl_field_t *p = prsl_store_find(&store, "wifi", "status");
+    TEST_ASSERT_EQUAL(0, p->option_count);
+    TEST_ASSERT_NULL(p->options);
+}
+
+void test_set_options_allows_status_select_and_radio(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t fs = make_field("wifi", "state", PRSL_SELECT, true);
+    prsl_field_t fr = make_field("wifi", "band", PRSL_RADIO, true);
+    prsl_store_add_field(&store, &fs);
+    prsl_store_add_field(&store, &fr);
+    const char *opts[][2] = {{"a", "A"}, {"b", "B"}};
+    TEST_ASSERT_EQUAL(ESP_OK,
+        prsl_store_set_field_options(&store, "wifi", "state", opts, 2));
+    TEST_ASSERT_EQUAL(ESP_OK,
+        prsl_store_set_field_options(&store, "wifi", "band", opts, 2));
+    TEST_ASSERT_EQUAL(2, prsl_store_find(&store, "wifi", "state")->option_count);
+    TEST_ASSERT_EQUAL(2, prsl_store_find(&store, "wifi", "band")->option_count);
+}
+
+void test_set_options_rejects_bad_input_and_unknown_field(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t f = make_field("wifi", "mode", PRSL_SELECT, false);
+    prsl_store_add_field(&store, &f);
+    const char *null_val[][2] = {{NULL, "A"}};
+    const char *null_label[][2] = {{"a", NULL}};
+    const char *opts[][2] = {{"a", "A"}};
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "mode", null_val, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "mode", null_label, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "mode", NULL, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", "mode", opts, -1));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND,
+        prsl_store_set_field_options(&store, "wifi", "missing", opts, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND,
+        prsl_store_set_field_options(&store, "missing", "mode", opts, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(NULL, "wifi", "mode", opts, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, NULL, "mode", opts, 1));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_set_field_options(&store, "wifi", NULL, opts, 1));
+    prsl_field_t *p = prsl_store_find(&store, "wifi", "mode");
+    TEST_ASSERT_EQUAL(0, p->option_count);
+    TEST_ASSERT_NULL(p->options);
+}
+
+void test_set_options_replaces_owned_list_and_deinit_frees(void) {
+    prsl_store_add_group(&store, "wifi", "Wi-Fi");
+    prsl_field_t f = make_field("wifi", "mode", PRSL_RADIO, false);
+    prsl_store_add_field(&store, &f);
+    const char *first[][2] = {{"a", "A"}, {"b", "B"}};
+    const char *second[][2] = {{"c", "C"}};
+    TEST_ASSERT_EQUAL(ESP_OK,
+        prsl_store_set_field_options(&store, "wifi", "mode", first, 2));
+    TEST_ASSERT_EQUAL(ESP_OK,
+        prsl_store_set_field_options(&store, "wifi", "mode", second, 1));
+    prsl_field_t *p = prsl_store_find(&store, "wifi", "mode");
+    TEST_ASSERT_EQUAL(1, p->option_count);
+    TEST_ASSERT_EQUAL_STRING("c", p->options[0][0]);
+    TEST_ASSERT_EQUAL_STRING("C", p->options[0][1]);
+    TEST_ASSERT_TRUE(p->options_owned);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_init_deinit);
@@ -647,5 +766,12 @@ int main(void) {
     RUN_TEST(test_button_press_reentrant_busy);
     RUN_TEST(test_button_press_failed_clears_running);
     RUN_TEST(test_button_press_survives_reentrant_add);
+    RUN_TEST(test_set_options_copies_and_clears);
+    RUN_TEST(test_set_options_rejects_duplicates_and_keeps_old);
+    RUN_TEST(test_set_options_rejects_unsupported_type);
+    RUN_TEST(test_set_options_rejects_status_text);
+    RUN_TEST(test_set_options_allows_status_select_and_radio);
+    RUN_TEST(test_set_options_rejects_bad_input_and_unknown_field);
+    RUN_TEST(test_set_options_replaces_owned_list_and_deinit_frees);
     return UNITY_END();
 }

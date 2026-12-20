@@ -10,6 +10,23 @@ static char *dup_string(const char *s) {
     return copy;
 }
 
+static void free_new_options(const char *(*options)[2], int count) {
+    if (!options) return;
+    for (int i = 0; i < count; i++) {
+        free((void *)options[i][0]);
+        free((void *)options[i][1]);
+    }
+    free((void *)options);
+}
+
+static void free_owned_options(prsl_field_t *f) {
+    if (!f->options_owned) return;
+    free_new_options(f->options, f->option_count);
+    f->options = NULL;
+    f->option_count = 0;
+    f->options_owned = false;
+}
+
 static bool valid_button_variant(prsl_button_variant_t variant) {
     return variant == PRSL_BUTTON_PRIMARY ||
            variant == PRSL_BUTTON_SECONDARY ||
@@ -82,6 +99,7 @@ void prsl_store_deinit(prsl_store_t *store) {
     for (int i = 0; i < store->count; i++) {
         cJSON_Delete(store->fields[i].value);
         cJSON_Delete(store->fields[i].parsed_attrs);
+        free_owned_options(&store->fields[i]);
     }
     for (int i = 0; i < store->button_count; i++) {
         free(store->buttons[i].label);
@@ -120,6 +138,7 @@ esp_err_t prsl_store_add_field(prsl_store_t *store, const prsl_field_t *field) {
     store->fields[store->count] = *field;
     store->fields[store->count].order = next_control_order(store, field->group_id);
     store->fields[store->count].value = NULL;
+    store->fields[store->count].options_owned = false;
 
     /* Parse attrs once, cache for serialization */
     store->fields[store->count].parsed_attrs = NULL;
@@ -135,6 +154,68 @@ esp_err_t prsl_store_add_field(prsl_store_t *store, const prsl_field_t *field) {
     }
 
     store->count++;
+    xSemaphoreGiveRecursive(store->mutex);
+    return ESP_OK;
+}
+
+esp_err_t prsl_store_set_field_options(prsl_store_t *store, const char *group_id,
+                                       const char *key, const char *options[][2],
+                                       int option_count) {
+    if (!store || !group_id || !key || option_count < 0)
+        return ESP_ERR_INVALID_ARG;
+    if (option_count > 0 && !options) return ESP_ERR_INVALID_ARG;
+    for (int i = 0; i < option_count; i++) {
+        if (!options[i][0] || !options[i][1]) return ESP_ERR_INVALID_ARG;
+        for (int j = 0; j < i; j++) {
+            if (strcmp(options[i][0], options[j][0]) == 0)
+                return ESP_ERR_INVALID_ARG;
+        }
+    }
+    prsl_field_t *target = NULL;
+    for (int i = 0; i < store->count; i++) {
+        if (strcmp(store->fields[i].group_id, group_id) == 0 &&
+            strcmp(store->fields[i].key, key) == 0) {
+            target = &store->fields[i];
+            break;
+        }
+    }
+    if (!target) return ESP_ERR_NOT_FOUND;
+    if (target->type != PRSL_SELECT && target->type != PRSL_RADIO &&
+        !(target->type == PRSL_TEXT && !target->is_status))
+        return ESP_ERR_INVALID_ARG;
+
+    const char *(*new_opts)[2] = NULL;
+    if (option_count > 0) {
+        new_opts = calloc((size_t)option_count, sizeof(*new_opts));
+        if (!new_opts) return ESP_ERR_NO_MEM;
+        for (int i = 0; i < option_count; i++) {
+            new_opts[i][0] = dup_string(options[i][0]);
+            new_opts[i][1] = dup_string(options[i][1]);
+            if (!new_opts[i][0] || !new_opts[i][1]) {
+                free_new_options(new_opts, i + 1);
+                return ESP_ERR_NO_MEM;
+            }
+        }
+    }
+
+    xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
+    prsl_field_t *f = NULL;
+    for (int i = 0; i < store->count; i++) {
+        if (strcmp(store->fields[i].group_id, group_id) == 0 &&
+            strcmp(store->fields[i].key, key) == 0) {
+            f = &store->fields[i];
+            break;
+        }
+    }
+    if (!f) {
+        free_new_options(new_opts, option_count);
+        xSemaphoreGiveRecursive(store->mutex);
+        return ESP_ERR_NOT_FOUND;
+    }
+    free_owned_options(f);
+    f->options = new_opts;
+    f->option_count = option_count;
+    f->options_owned = option_count > 0;
     xSemaphoreGiveRecursive(store->mutex);
     return ESP_OK;
 }

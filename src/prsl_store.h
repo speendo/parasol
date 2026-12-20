@@ -27,8 +27,9 @@ typedef struct {
     const char *accept;           /* PRSL_FILE only, or "" (registration defaults NULL to "") */
     size_t max_size;              /* PRSL_FILE only; 0 = no limit */
     uint32_t idle_timeout_ms;     /* PRSL_FILE only; 0 = default */
-    const char *(*options)[2]; /* points to static array of [value,label] pairs */
+    const char *(*options)[2]; /* static array or store-owned [value,label] pairs */
     int option_count;
+    bool options_owned;        /* true when options was allocated by the store */
     int order;                 /* per-group registration order */
     cJSON *parsed_attrs;       /* pre-parsed attrs JSON (RAM), NULL if none */
     cJSON *value;              /* cJSON value node (RAM) */
@@ -92,6 +93,10 @@ esp_err_t prsl_store_add_file_field(prsl_store_t *store, const char *group_id,
 esp_err_t prsl_store_add_button(prsl_store_t *store, const char *group_id,
                                 const char *key, const char *label,
                                 const prsl_button_opts_t *opts);
+/** @brief Replace a field's option list with store-owned copies. */
+esp_err_t prsl_store_set_field_options(prsl_store_t *store, const char *group_id,
+                                       const char *key, const char *options[][2],
+                                       int option_count);
 prsl_button_t *prsl_store_find_button(prsl_store_t *store, const char *group_id,
                                       const char *key);
 esp_err_t prsl_store_set_button_state(prsl_store_t *store, const char *group_id,
