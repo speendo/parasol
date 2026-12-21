@@ -466,6 +466,7 @@ var parasol = (function () {
         dl.id = id;
         container.appendChild(dl);
       }
+      input.removeAttribute('list');
       dl.innerHTML = '';
       for (var i = 0; i < options.length; i++) {
         var row = options[i];
