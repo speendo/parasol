@@ -714,6 +714,22 @@ void test_set_options_replaces_owned_list_and_deinit_frees(void) {
     TEST_ASSERT_TRUE(p->options_owned);
 }
 
+void test_deinit_mixed_static_and_owned_options(void) {
+    prsl_store_t s;
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_init(&s));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_group(&s, "g", "G"));
+    prsl_field_t f1 = make_field("g", "static", PRSL_SELECT, false);
+    const char *static_opts[][2] = {{"a", "A"}};
+    f1.options = static_opts;
+    f1.option_count = 1;
+    prsl_field_t f2 = make_field("g", "owned", PRSL_SELECT, false);
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&s, &f1));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&s, &f2));
+    const char *runtime_opts[][2] = {{"b", "B"}};
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_set_field_options(&s, "g", "owned", runtime_opts, 1));
+    prsl_store_deinit(&s);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_init_deinit);
@@ -773,5 +789,6 @@ int main(void) {
     RUN_TEST(test_set_options_allows_status_select_and_radio);
     RUN_TEST(test_set_options_rejects_bad_input_and_unknown_field);
     RUN_TEST(test_set_options_replaces_owned_list_and_deinit_frees);
+    RUN_TEST(test_deinit_mixed_static_and_owned_options);
     return UNITY_END();
 }

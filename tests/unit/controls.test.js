@@ -1006,6 +1006,40 @@ describe('ordered controls and buttons', () => {
     expect(window.getPending()).toEqual({ 'wifi.ssid': 'draft' })
   })
 
+  it('does not set dirty when updating text suggestions from false', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: 'home',
+          options: [['home', 'Home Network']]
+        }]
+      }
+    })
+    window.__test.dirty = false
+    optionsPatch('wifi', 'ssid', [['other', 'Other']])
+    expect(window.__test.dirty).toBe(false)
+    expect(window.getPending()).toEqual({})
+  })
+
+  it('keeps a developer-supplied list attribute when clearing suggestions', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', { value: 'home', attrs: { list: 'custom-list' } }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    expect(input.getAttribute('list')).toBe('custom-list')
+    expect(document.getElementById('wifi.ssid-suggestions')).toBeNull()
+  })
+
+  it('resets wsRetries when control patches arrive', () => {
+    window.__test.wsRetries = 3
+    optionsPatch('wifi', 'ssid', [])
+    expect(window.__test.wsRetries).toBe(0)
+  })
+
   it('updates and clears text suggestions from full snapshots', () => {
     settings({
       wifi: {

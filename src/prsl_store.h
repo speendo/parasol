@@ -93,7 +93,8 @@ esp_err_t prsl_store_add_file_field(prsl_store_t *store, const char *group_id,
 esp_err_t prsl_store_add_button(prsl_store_t *store, const char *group_id,
                                 const char *key, const char *label,
                                 const prsl_button_opts_t *opts);
-/** @brief Replace a field's option list with store-owned copies. */
+/** @brief Replace a field's option list with store-owned copies.
+ *  Passing NULL/0 clears the list to an empty, non-owned state. */
 esp_err_t prsl_store_set_field_options(prsl_store_t *store, const char *group_id,
                                        const char *key, const char *options[][2],
                                        int option_count);
