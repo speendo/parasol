@@ -293,17 +293,17 @@ class DemoRuntime:
         self._scanning = False
 
     async def _start_join(self, ctx):
-        ssid = self.saved.get("wifi.ssid", "")
+        ssid = ctx.applied.get("wifi.ssid", "")
         if not ssid:
-            await ctx.message("warning", "Save a Wi-Fi network first")
+            await ctx.message("warning", "Enter a Wi-Fi network")
             return
-        if not self.saved_password:
-            await ctx.message("warning", "Save a Wi-Fi password first")
+        if not self.password:
+            await ctx.message("warning", "Enter a Wi-Fi password")
             return
         self._set_button("wifi", "join", enabled=False, help="Joining…")
         await ctx.broadcast()
         self._join_task = asyncio.create_task(
-            self._join(ssid, self.saved_password, ctx))
+            self._join(ssid, self.password, ctx))
 
     def _cancel_join(self):
         if self._join_task is not None:

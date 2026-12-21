@@ -169,6 +169,19 @@ def test_join_button_joins_and_5g_fails():
     assert ctx.applied["wifi.password"] == ""
 
 
+def test_join_uses_current_unsaved_credentials():
+    async def run():
+        demo, ctx, _ = seeded()
+        ctx.applied["wifi.ssid"] = "Home2G"
+        demo.password = "homepass"
+        assert demo.saved.get("wifi.ssid", "") == ""
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await demo.wait_idle()
+        assert ctx.status["device.wifi"] == "Connected"
+        assert demo.saved.get("wifi.ssid", "") == ""
+    asyncio.run(run())
+
+
 def test_scan_button_populates_options_and_cooldown_disables():
     async def run():
         demo, ctx, sent = seeded()
