@@ -39,8 +39,9 @@ for _gid, _fields in SETTINGS.items():
 SCAN_NAMES = [
     ("HomeNet", "HomeNet (-48 dBm)"),
     ("CafeGuest", "CafeGuest (-67 dBm)"),
-    ("Office 5g", "Office 5g (-80 dBm)"),
+    ("Neighbours Wi-Fi", "Neighbours Wi-Fi (-80 dBm)"),
 ]
+FAIL_NAMES = {"neighbours wi-fi"}
 
 MASK = "********"
 PASS_MIN = 8
@@ -367,10 +368,11 @@ class DemoRuntime:
                 await ctx.message("info", "Joining %s in %d s…" % (ssid, n))
                 await asyncio.sleep(COUNTDOWN_STEP)
             await asyncio.sleep(JOIN_DELAY)
-            if password == "fail" or "5g" in ssid.lower():
+            if password == "fail" or ssid.lower() in FAIL_NAMES:
                 self.wifi, self.home_ip, self.rssi = NOT_FOUND, "—", 0
                 self._sync_status(ctx)
-                await ctx.message("warning", "Wi-Fi failed: %s not found" % ssid)
+                await ctx.message("warning",
+                                  "Wi-Fi failed: wrong password for %s" % ssid)
             else:
                 self.wifi, self.home_ip, self.rssi = "Connected", HOME_IP, -55
                 self._sync_status(ctx)

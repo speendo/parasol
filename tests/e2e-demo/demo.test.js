@@ -38,7 +38,7 @@ test('Wi-Fi Scan fills SSID suggestions and cools down', async ({ page }) => {
   await page.goto('/#wifi')
   const scan = page.locator('[id="action-wifi.scan"]')
   const join = page.locator('[id="action-wifi.join"]')
-  const options = page.locator('[id="wifi.ssid-suggestions"] option')
+  const options = page.locator('[id="wifi.ssid-suggestions"] button')
   await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('')
   await expect(scan).toBeVisible()
   await expect(join).toBeVisible()
@@ -68,7 +68,7 @@ test('Scan refreshes SSID suggestions after a failed Join and cleared SSID', asy
   const join = page.locator('[id="action-wifi.join"]')
   const ssid = page.locator('[name="wifi.ssid"]')
   const password = page.locator('[name="wifi.password"]')
-  const options = page.locator('[id="wifi.ssid-suggestions"] option')
+  const options = page.locator('[id="wifi.ssid-suggestions"] button')
 
   await expect(ssid).toHaveValue('')
   await scan.click()
@@ -78,13 +78,13 @@ test('Scan refreshes SSID suggestions after a failed Join and cleared SSID', asy
   await expect(join).toBeEnabled({ timeout: 5000 })
   await expect(scan).toBeEnabled({ timeout: 5000 })
 
-  await ssid.fill('CafeGuest 5g')
+  await ssid.fill('Neighbours Wi-Fi')
   await password.fill('wrongpass')
   await join.click()
   await expect(join).toBeDisabled()
   await expect(scan).toBeDisabled()
   await expect(page.locator('#status-text')).toHaveText(
-    'Wi-Fi failed: CafeGuest 5g not found', { timeout: 12000 })
+    'Wi-Fi failed: wrong password for Neighbours Wi-Fi', { timeout: 12000 })
   await expect(join).toBeEnabled()
   await expect(scan).toBeEnabled()
 
@@ -97,7 +97,7 @@ test('Scan refreshes SSID suggestions after a failed Join and cleared SSID', asy
   await expect(options).toHaveText([
     'HomeNet (-48 dBm)',
     'CafeGuest (-67 dBm)',
-    'Office 5g (-80 dBm)',
+    'Neighbours Wi-Fi (-80 dBm)',
   ])
   await expect.poll(() => datalistRefreshed(page)).toBe(true)
 })

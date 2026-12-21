@@ -153,7 +153,7 @@ def test_apply_inactive_pin_discards():
     assert msg
 
 
-def test_join_button_joins_and_5g_fails():
+def test_join_button_joins_and_unknown_password_fails():
     async def run(ssid):
         demo, ctx, sent = seeded()
         body = {"wifi": {"ssid": ["text", "SSID", {"value": ssid}]}}
@@ -168,9 +168,9 @@ def test_join_button_joins_and_5g_fails():
         assert SETTINGS["wifi"]["join"][2]["enabled"] is True
         return ctx, sent
 
-    ctx, sent = asyncio.run(run("Home5G"))
+    ctx, sent = asyncio.run(run("Neighbours Wi-Fi"))
     assert ctx.status["device.wifi"] == "Failed: not found"
-    assert any("not found" in text for _, text in sent)
+    assert any("wrong password" in text for _, text in sent)
 
     ctx, _ = asyncio.run(run("Home2G"))
     assert ctx.status["device.wifi"] == "Connected"
@@ -203,7 +203,7 @@ def test_scan_button_populates_options_and_cooldown_disables():
         assert await demo.press("wifi", "scan", ctx) in ("disabled", "busy")
         await demo.wait_idle()
         opts = SETTINGS["wifi"]["ssid"][2]["options"]
-        assert [o[0] for o in opts] == ["HomeNet", "CafeGuest", "Office 5g"]
+        assert [o[0] for o in opts] == ["HomeNet", "CafeGuest", "Neighbours Wi-Fi"]
         assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
         assert any("Found 3 networks" in text for _, text in sent)
         assert await demo.press("wifi", "scan", ctx) == "ok"
