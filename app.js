@@ -471,7 +471,7 @@ var parasol = (function () {
         var row = options[i];
         var option = document.createElement('option');
         option.value = String(row[0]);
-        option.setAttribute('label', row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]));
+        option.textContent = row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]);
         dl.appendChild(option);
       }
       input.setAttribute('list', id);

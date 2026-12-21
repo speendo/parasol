@@ -99,6 +99,7 @@ def test_apply_masks_password():
     value, msg = demo.apply("wifi.password", "secret123", ctx)
     assert value == "********"
     assert msg is None
+    ctx.applied["wifi.password"] = value
     value, msg = demo.apply("wifi.password", "********", ctx)
     assert value == "********"
     value, msg = demo.apply("wifi.password", "short", ctx)
@@ -142,7 +143,10 @@ def test_apply_inactive_pin_discards():
 def test_join_button_joins_and_5g_fails():
     async def run(ssid):
         demo, ctx, sent = seeded()
-        await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": ssid}]}}, ctx)
+        body = {"wifi": {"ssid": ["text", "SSID", {"value": ssid}]}}
+        if ssid:
+            body["wifi"]["password"] = ["password", "Password", {"value": "homepass"}]
+        await demo.save(body, ctx)
         assert ctx.status["device.wifi"] == ("Idle" if ssid == "" else "Connected")
         assert await demo.press("wifi", "join", ctx) == "ok"
         if ssid:
@@ -200,7 +204,10 @@ def test_save_snapshots_before_join_when_message_awaits():
         ctx.message = slow_message
         ctx.applied["demo.level"] = "info"
         ctx.applied["demo.text"] = "wait"
-        await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": "HomeNet2"}]}}, ctx)
+        await demo.save({"wifi": {
+            "ssid": ["text", "SSID", {"value": "HomeNet2"}],
+            "password": ["password", "Password", {"value": "homepass"}],
+        }}, ctx)
         assert demo.saved_wifi == ("Connected", demo_profile.HOME_IP, -55)
         assert demo.saved["wifi.ssid"] == "HomeNet2"
         assert await demo.press("wifi", "join", ctx) == "ok"

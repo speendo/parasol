@@ -19,12 +19,14 @@ test('the Demo group fires a warning on Save', async ({ page }) => {
 test('Wi-Fi Scan fills SSID suggestions and cools down', async ({ page }) => {
   await page.goto('/#wifi')
   const scan = page.locator('[id="action-wifi.scan"]')
+  await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('')
   await expect(scan).toBeVisible()
   await expect(page.locator('[id="action-wifi.join"]')).toBeVisible()
   await scan.click()
   await expect(scan).toBeDisabled()
   await expect(page.locator('[id="wifi.ssid-suggestions"] option')).toHaveCount(3)
   await expect(page.locator('[id="wifi.ssid-suggestions"] option').first()).toHaveAttribute('value', 'HomeNet')
+  await expect(page.locator('[id="wifi.ssid-suggestions"] option').first()).toHaveText('HomeNet (-48 dBm)')
   await expect(scan).toBeEnabled({ timeout: 5000 })
 })
 

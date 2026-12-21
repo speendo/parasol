@@ -18,6 +18,8 @@ STATUS = _raw["status"]
 # Preview-only additions for trying the v0.12 controls before the shared demo
 # schema, firmware, and showcase are migrated.
 _wifi = SETTINGS["wifi"]
+_wifi["ssid"][2]["value"] = ""
+_wifi["password"][2]["value"] = ""
 _wifi["ssid"][2]["options"] = []
 _wifi["scan"] = ["button", "Scan", {
     "enabled": True, "variant": "secondary",
@@ -153,14 +155,16 @@ class DemoRuntime:
                 if msg:
                     await ctx.message("info", msg)
 
-        ssid = ctx.applied.get("wifi.ssid", "")
-        if ssid == "":
-            self._cancel_join()
-            self.password = ""
-            ctx.applied["wifi.password"] = ""
-            self.wifi, self.home_ip, self.rssi = "Idle", "—", 0
-            self._sync_status(ctx)
-            await ctx.message("info", "Wi-Fi cleared")
+        wifi = data.get("wifi")
+        if isinstance(wifi, dict) and "ssid" in wifi:
+            ssid = ctx.applied.get("wifi.ssid", "")
+            if ssid == "":
+                self._cancel_join()
+                self.password = ""
+                ctx.applied["wifi.password"] = ""
+                self.wifi, self.home_ip, self.rssi = "Idle", "—", 0
+                self._sync_status(ctx)
+                await ctx.message("info", "Wi-Fi cleared")
 
         if ctx.applied.get("file.contents") is not None:
             ctx.applied["file.notes"] = "notes.txt"
