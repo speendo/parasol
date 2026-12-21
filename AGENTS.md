@@ -70,6 +70,16 @@ npm run test:e2e
 
 Playwright config auto-starts uvicorn on port 8000 and stops it when done.
 
+For a manual preview that must be reachable from outside the container, bind
+uvicorn to all interfaces:
+
+```bash
+PARASOL_DEMO=1 uvicorn test_server.main:app --host 0.0.0.0 --port 8000
+```
+
+`--host 127.0.0.1` is fine for local test automation but is not reachable from
+the host browser.
+
 ## Troubleshooting
 
 - **Tests time out:** missing system libs — `LD_LIBRARY_PATH=test-deps/lib ldd ~/.cache/ms-playwright/chromium-*/chrome-linux/chrome | grep "not found"`. Add missing packages to `test-deps/setup.sh` and re-run.
