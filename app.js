@@ -461,10 +461,12 @@ var parasol = (function () {
     var dl = container.querySelector('datalist[id="' + id + '"]');
     var options = field.opts && field.opts.options ? field.opts.options : [];
     if (options.length > 0) {
-      if (dl && dl.parentNode) dl.parentNode.removeChild(dl);
-      dl = document.createElement('datalist');
-      dl.id = id;
-      container.appendChild(dl);
+      if (!dl) {
+        dl = document.createElement('datalist');
+        dl.id = id;
+        container.appendChild(dl);
+      }
+      dl.innerHTML = '';
       for (var i = 0; i < options.length; i++) {
         var row = options[i];
         var option = document.createElement('option');
@@ -472,9 +474,7 @@ var parasol = (function () {
         option.textContent = row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]);
         dl.appendChild(option);
       }
-      input.removeAttribute('list');
       input.setAttribute('list', id);
-      input.setAttribute('autocomplete', 'off');
     } else {
       if (input.getAttribute('list') === id) input.removeAttribute('list');
       if (dl && dl.parentNode) dl.parentNode.removeChild(dl);

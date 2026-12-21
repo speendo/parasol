@@ -20,13 +20,13 @@ async function observeDatalist(page) {
   await page.evaluate(() => {
     window.__datalistRemoved = false
     window.__datalistAdded = false
-    var input = document.querySelector('[name="wifi.ssid"]')
+    var dl = document.getElementById('wifi.ssid-suggestions')
     new MutationObserver(function (records) {
       for (var i = 0; i < records.length; i++) {
         if (records[i].removedNodes.length) window.__datalistRemoved = true
         if (records[i].addedNodes.length) window.__datalistAdded = true
       }
-    }).observe(input.parentNode, { childList: true })
+    }).observe(dl, { childList: true })
   })
 }
 

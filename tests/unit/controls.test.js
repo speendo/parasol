@@ -930,7 +930,6 @@ describe('ordered controls and buttons', () => {
     expect(list).toBeTruthy()
     expect(list.tagName).toBe('DATALIST')
     expect(input.getAttribute('list')).toBe('wifi.ssid-suggestions')
-    expect(input.getAttribute('autocomplete')).toBe('off')
     expect(input.value).toBe('home')
     expect(input.closest('div')).toBe(list.parentNode)
     var opts = list.querySelectorAll('option')
@@ -961,8 +960,7 @@ describe('ordered controls and buttons', () => {
 
     optionsPatch('wifi', 'ssid', [['new', 'New Network'], ['cafe', 'Cafe']])
 
-    expect(document.getElementById('wifi.ssid-suggestions')).not.toBe(list)
-    list = document.getElementById('wifi.ssid-suggestions')
+    expect(document.getElementById('wifi.ssid-suggestions')).toBe(list)
     var opts = list.querySelectorAll('option')
     expect(opts.length).toBe(2)
     expect(opts[0].value).toBe('new')
