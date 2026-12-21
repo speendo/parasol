@@ -269,13 +269,19 @@ class DemoRuntime:
         try:
             await asyncio.sleep(SCAN_DELAY)
             SETTINGS["wifi"]["ssid"][2]["options"] = [list(p) for p in SCAN_NAMES]
-            self._set_button("wifi", "scan", enabled=False,
-                             help="Try again shortly")
-            await ctx.broadcast()
             await ctx.message("info", "Found %d networks" % len(SCAN_NAMES))
-            await asyncio.sleep(SCAN_COOLDOWN)
+            remaining = SCAN_COOLDOWN
+            while remaining > 0:
+                secs = int(remaining + 0.999)
+                self._set_button("wifi", "scan", enabled=False,
+                                 help="Try again in %d s" % secs)
+                await ctx.broadcast()
+                step = min(1.0, remaining)
+                await asyncio.sleep(step)
+                remaining -= step
         finally:
             self._scanning = False
+        self._scan_task = None
         self._set_button("wifi", "scan", enabled=True,
                          help=BUTTON_DEFAULTS["wifi.scan"]["help"])
         await ctx.broadcast()
@@ -323,6 +329,7 @@ class DemoRuntime:
         self._set_button("wifi", "join", enabled=True,
                          help=BUTTON_DEFAULTS["wifi.join"]["help"])
         await ctx.broadcast()
+        self._join_task = None
 
     def _sync_status(self, ctx):
         ctx.status["device.wifi"] = self.wifi

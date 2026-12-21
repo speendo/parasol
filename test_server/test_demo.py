@@ -180,6 +180,8 @@ def test_scan_button_populates_options_and_cooldown_disables():
         assert [o[0] for o in opts] == ["HomeNet", "CafeGuest", "Office 5g"]
         assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
         assert any("Found 3 networks" in text for _, text in sent)
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await demo.wait_idle()
     asyncio.run(run())
 
 
