@@ -454,42 +454,30 @@ var parasol = (function () {
     syncFieldOptionsIn(data, groups, false);
   }
 
-  /** Sync an editable text input's suggestion buttons without touching its value. */
+  /** Sync an editable text input's datalist suggestions without touching its value. */
   function syncTextSuggestions(input, container, field, effectivePrefix, isStatus) {
     if (isStatus) return;
     var id = effectivePrefix + '.' + field.key + '-suggestions';
-    var box = container.querySelector('.suggestions[id="' + id + '"]');
+    var dl = container.querySelector('datalist[id="' + id + '"]');
     var options = field.opts && field.opts.options ? field.opts.options : [];
     if (options.length > 0) {
-      if (!box) {
-        box = document.createElement('div');
-        box.id = id;
-        box.className = 'suggestions';
-        container.insertBefore(box, input.nextSibling);
-        box.addEventListener('mousedown', function (e) {
-          if (e.target.tagName === 'BUTTON') e.preventDefault();
-        });
-        box.addEventListener('click', function (e) {
-          if (e.target.tagName !== 'BUTTON') return;
-          input.value = e.target.value;
-          input.focus();
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          onUserInput(input.name, input.value);
-          updateUI();
-        });
-      }
-      box.innerHTML = '';
+      if (dl && dl.parentNode) dl.parentNode.removeChild(dl);
+      dl = document.createElement('datalist');
+      dl.id = id;
+      container.appendChild(dl);
       for (var i = 0; i < options.length; i++) {
         var row = options[i];
-        var button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'secondary outline';
-        button.value = String(row[0]);
-        button.textContent = row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]);
-        box.appendChild(button);
+        var option = document.createElement('option');
+        option.value = String(row[0]);
+        option.textContent = row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]);
+        dl.appendChild(option);
       }
-    } else if (box) {
-      box.parentNode.removeChild(box);
+      input.removeAttribute('list');
+      input.setAttribute('list', id);
+      input.setAttribute('autocomplete', 'off');
+    } else {
+      if (input.getAttribute('list') === id) input.removeAttribute('list');
+      if (dl && dl.parentNode) dl.parentNode.removeChild(dl);
     }
   }
 
