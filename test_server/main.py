@@ -254,6 +254,16 @@ async def broadcast_message(level, text):
             connected.discard(client)
 
 
+async def broadcast_options(group, key, options):
+    payload = {"type": "options", "group": group, "key": key,
+               "options": options}
+    for client in list(connected):
+        try:
+            await client.send_json(payload)
+        except Exception:
+            connected.discard(client)
+
+
 def demo_ctx():
     async def message(level, text):
         await broadcast_message(level, text)
@@ -261,8 +271,11 @@ def demo_ctx():
     async def broadcast():
         await broadcast_settings()
 
+    async def options(group, key, opts):
+        await broadcast_options(group, key, opts)
+
     return demo_profile.DemoCtx(nvs_store, applied_store, status_store,
-                                message, broadcast, _set_dirty)
+                                message, broadcast, _set_dirty, options)
 
 
 async def status_broadcaster():

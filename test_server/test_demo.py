@@ -68,14 +68,27 @@ def test_uptime_help_and_phone_pattern():
 
 def make_ctx():
     sent = []
+    log = []
+    broadcasts = []
 
     async def message(level, text):
         sent.append((level, text))
+        log.append(("message", level, text))
 
     async def broadcast():
-        pass
+        broadcasts.append((
+            SETTINGS["wifi"]["scan"][2].get("help"),
+            SETTINGS["wifi"]["scan"][2].get("enabled"),
+            SETTINGS["wifi"]["join"][2].get("enabled"),
+        ))
 
-    ctx = demo_profile.DemoCtx({}, {}, {}, message, broadcast, lambda v: None)
+    async def options(group, key, opts):
+        log.append(("options", group, key, opts))
+
+    ctx = demo_profile.DemoCtx({}, {}, {}, message, broadcast,
+                               lambda v: None, options)
+    ctx.log = log
+    ctx.broadcasts = broadcasts
     return ctx, sent
 
 
@@ -195,6 +208,156 @@ def test_scan_button_populates_options_and_cooldown_disables():
         assert any("Found 3 networks" in text for _, text in sent)
         assert await demo.press("wifi", "scan", ctx) == "ok"
         await demo.wait_idle()
+    asyncio.run(run())
+
+
+def test_scan_sends_explicit_options_before_found_on_every_scan():
+    async def run():
+        demo, ctx, _ = seeded()
+        expected = [list(p) for p in demo_profile.SCAN_NAMES]
+        for _ in range(2):
+            assert await demo.press("wifi", "scan", ctx) == "ok"
+            await demo.wait_idle()
+        events = [e for e in ctx.log if e[0] in ("options", "message")]
+        assert events == [
+            ("options", "wifi", "ssid", expected),
+            ("message", "info", "Found 3 networks"),
+            ("options", "wifi", "ssid", expected),
+            ("message", "info", "Found 3 networks"),
+        ]
+    asyncio.run(run())
+
+
+def test_scan_and_join_mutually_exclude():
+    async def run():
+        demo, ctx, _ = seeded()
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is False
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is False
+        assert await demo.press("wifi", "join", ctx) in ("disabled", "busy")
+        await demo.wait_idle()
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is True
+
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is False
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is False
+        assert await demo.press("wifi", "scan", ctx) in ("disabled", "busy")
+        await demo.wait_idle()
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is True
+        assert ctx.status["device.wifi"] == "Connected"
+    asyncio.run(run())
+
+
+def test_scan_cooldown_disables_join_and_keeps_countdown_help(monkeypatch):
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(_delay):
+        await real_sleep(0)
+
+    monkeypatch.setattr(demo_profile.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(demo_profile, "SCAN_COOLDOWN", 3.0)
+
+    async def run():
+        demo, ctx, _ = seeded()
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await demo.wait_idle()
+        helps = [b[0] for b in ctx.broadcasts]
+        assert "Try again in 3 s" in helps
+        assert "Try again in 2 s" in helps
+        assert "Try again in 1 s" in helps
+        cooldown = [b for b in ctx.broadcasts
+                    if b[0] and b[0].startswith("Try again in")]
+        assert cooldown
+        assert all(b[1] is False and b[2] is False for b in cooldown)
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is True
+        assert SETTINGS["wifi"]["scan"][2]["help"] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.scan"]["help"]
+    asyncio.run(run())
+
+
+def test_completed_scan_and_join_tasks_clear_references():
+    async def run():
+        demo, ctx, _ = seeded()
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await demo._scan_task
+        assert demo._scan_task is None
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await demo._scan_task
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await demo._join_task
+        assert demo._join_task is None
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await demo._join_task
+    asyncio.run(run())
+
+
+def test_reset_cancels_scan_and_restores_controls(monkeypatch):
+    monkeypatch.setattr(demo_profile, "SCAN_DELAY", 5.0)
+
+    async def run():
+        demo, ctx, sent = seeded()
+        SETTINGS["wifi"]["ssid"][2]["options"] = [["Old", "Old"]]
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await asyncio.sleep(0)
+        task = demo._scan_task
+        assert task is not None and not task.done()
+        await demo.reset(ctx)
+        assert task.cancelled()
+        assert demo._scan_task is None
+        assert demo._scanning is False
+        assert SETTINGS["wifi"]["scan"][2] == demo_profile.BUTTON_DEFAULTS["wifi.scan"]
+        assert SETTINGS["wifi"]["join"][2] == demo_profile.BUTTON_DEFAULTS["wifi.join"]
+        assert SETTINGS["wifi"]["ssid"][2]["options"] == []
+        assert any("Changes discarded" in text for _, text in sent)
+    asyncio.run(run())
+
+
+def test_reset_cancels_join_and_restores_controls(monkeypatch):
+    monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 5.0)
+
+    async def run():
+        demo, ctx, sent = seeded()
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        SETTINGS["wifi"]["ssid"][2]["options"] = [["Old", "Old"]]
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await asyncio.sleep(0)
+        task = demo._join_task
+        assert task is not None and not task.done()
+        await demo.reset(ctx)
+        assert task.cancelled()
+        assert demo._join_task is None
+        assert SETTINGS["wifi"]["scan"][2] == demo_profile.BUTTON_DEFAULTS["wifi.scan"]
+        assert SETTINGS["wifi"]["join"][2] == demo_profile.BUTTON_DEFAULTS["wifi.join"]
+        assert SETTINGS["wifi"]["ssid"][2]["options"] == []
+        assert ctx.status["device.wifi"] == "Connected"
+        assert any("Changes discarded" in text for _, text in sent)
+    asyncio.run(run())
+
+
+def test_join_reports_missing_ssid_and_password():
+    async def run():
+        demo, ctx, sent = seeded()
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        assert sent[-1] == ("warning", "Enter a Wi-Fi network")
+        assert demo._join_task is None
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is True
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
+
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = ""
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        assert sent[-1] == ("warning", "Enter a Wi-Fi password")
+        assert demo._join_task is None
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is True
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
     asyncio.run(run())
 
 

@@ -56,13 +56,15 @@ NOT_FOUND = "Failed: not found"
 class DemoCtx:
     """The live stores and async hooks the runtime operates on."""
 
-    def __init__(self, nvs, applied, status, message, broadcast, set_dirty):
+    def __init__(self, nvs, applied, status, message, broadcast, set_dirty,
+                 options=None):
         self.nvs = nvs
         self.applied = applied
         self.status = status
         self.message = message
         self.broadcast = broadcast
         self.set_dirty = set_dirty
+        self.options = options or _noop
 
 
 class DemoRuntime:
@@ -205,18 +207,27 @@ class DemoRuntime:
         ctx.set_dirty(False)
 
     async def reset(self, ctx):
-        self._cancel_join()
-        self._cancel_scan()
+        await self._cancel_tasks()
         self._reset_controls()
         self._restore_saved(ctx)
         await ctx.message("info",
                           "Changes discarded — Reset is not a factory reset")
 
     async def reboot(self, ctx):
-        self._cancel_join()
-        self._cancel_scan()
+        await self._cancel_tasks()
         self._reset_controls()
         self._restore_saved(ctx)
+
+    async def _cancel_tasks(self):
+        tasks = [t for t in (self._join_task, self._scan_task)
+                 if t is not None]
+        self._cancel_join()
+        self._cancel_scan()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     async def wait_idle(self):
         for attr in ("_join_task", "_scan_task"):
@@ -237,9 +248,29 @@ class DemoRuntime:
             SETTINGS[group][key][2] = dict(opts)
         SETTINGS["wifi"]["ssid"][2]["options"] = []
 
+    def _restore_button(self, key):
+        SETTINGS["wifi"][key][2] = dict(BUTTON_DEFAULTS["wifi." + key])
+
+    def _restore_buttons(self):
+        self._restore_button("scan")
+        self._restore_button("join")
+
     def _set_button(self, group, key, **changes):
         opts = SETTINGS[group][key][2]
         opts.update(changes)
+
+    def _task_running(self, attr):
+        task = getattr(self, attr)
+        if task is None:
+            return False
+        if task.done():
+            setattr(self, attr, None)
+            return False
+        return True
+
+    def _clear_task(self, attr, task):
+        if getattr(self, attr) is task:
+            setattr(self, attr, None)
 
     async def press(self, group, key, ctx):
         defn = SETTINGS.get(group, {}).get(key)
@@ -248,12 +279,14 @@ class DemoRuntime:
         if defn[2].get("enabled") is False:
             return "disabled"
         if group == "wifi" and key == "scan":
-            if self._scanning or self._scan_task is not None:
+            if (self._scanning or self._task_running("_scan_task") or
+                    self._task_running("_join_task")):
                 return "busy"
             await self._start_scan(ctx)
             return "ok"
         if group == "wifi" and key == "join":
-            if self._join_task is not None:
+            if (self._task_running("_join_task") or
+                    self._task_running("_scan_task") or self._scanning):
                 return "busy"
             await self._start_join(ctx)
             return "ok"
@@ -262,14 +295,19 @@ class DemoRuntime:
     async def _start_scan(self, ctx):
         self._scanning = True
         self._set_button("wifi", "scan", enabled=False, help="Scanning…")
+        self._set_button("wifi", "join", enabled=False)
         await ctx.broadcast()
-        self._scan_task = asyncio.create_task(self._scan(ctx))
+        task = asyncio.create_task(self._scan(ctx))
+        self._scan_task = task
+        task.add_done_callback(lambda t: self._clear_task("_scan_task", t))
 
     async def _scan(self, ctx):
         try:
             await asyncio.sleep(SCAN_DELAY)
-            SETTINGS["wifi"]["ssid"][2]["options"] = [list(p) for p in SCAN_NAMES]
-            await ctx.message("info", "Found %d networks" % len(SCAN_NAMES))
+            options = [list(p) for p in SCAN_NAMES]
+            SETTINGS["wifi"]["ssid"][2]["options"] = options
+            await ctx.options("wifi", "ssid", options)
+            await ctx.message("info", "Found %d networks" % len(options))
             remaining = SCAN_COOLDOWN
             while remaining > 0:
                 secs = int(remaining + 0.999)
@@ -281,16 +319,19 @@ class DemoRuntime:
                 remaining -= step
         finally:
             self._scanning = False
+            self._restore_buttons()
         self._scan_task = None
-        self._set_button("wifi", "scan", enabled=True,
-                         help=BUTTON_DEFAULTS["wifi.scan"]["help"])
         await ctx.broadcast()
 
     def _cancel_scan(self):
-        if self._scan_task is not None:
-            self._scan_task.cancel()
-            self._scan_task = None
+        task = self._scan_task
+        active = task is not None or self._scanning
+        if task is not None:
+            task.cancel()
+        self._scan_task = None
         self._scanning = False
+        if active:
+            self._restore_buttons()
 
     async def _start_join(self, ctx):
         ssid = ctx.applied.get("wifi.ssid", "")
@@ -301,35 +342,43 @@ class DemoRuntime:
             await ctx.message("warning", "Enter a Wi-Fi password")
             return
         self._set_button("wifi", "join", enabled=False, help="Joining…")
+        self._set_button("wifi", "scan", enabled=False)
         await ctx.broadcast()
-        self._join_task = asyncio.create_task(
+        task = asyncio.create_task(
             self._join(ssid, self.password, ctx))
+        self._join_task = task
+        task.add_done_callback(lambda t: self._clear_task("_join_task", t))
 
     def _cancel_join(self):
-        if self._join_task is not None:
-            self._join_task.cancel()
+        task = self._join_task
+        active = task is not None
+        if task is not None:
+            task.cancel()
             self._join_task = None
+        if active:
+            self._restore_buttons()
 
     async def _join(self, ssid, password, ctx):
-        self.wifi, self.home_ip, self.rssi = "Joining", "—", 0
-        self._sync_status(ctx)
-        await ctx.broadcast()
-        for n in range(5, 0, -1):
-            await ctx.message("info", "Joining %s in %d s…" % (ssid, n))
-            await asyncio.sleep(COUNTDOWN_STEP)
-        await asyncio.sleep(JOIN_DELAY)
-        if password == "fail" or "5g" in ssid.lower():
-            self.wifi, self.home_ip, self.rssi = NOT_FOUND, "—", 0
+        try:
+            self.wifi, self.home_ip, self.rssi = "Joining", "—", 0
             self._sync_status(ctx)
-            await ctx.message("warning", "Wi-Fi failed: %s not found" % ssid)
-        else:
-            self.wifi, self.home_ip, self.rssi = "Connected", HOME_IP, -55
-            self._sync_status(ctx)
-            await ctx.message("info", "Connected to %s" % ssid)
-        self._set_button("wifi", "join", enabled=True,
-                         help=BUTTON_DEFAULTS["wifi.join"]["help"])
-        await ctx.broadcast()
+            await ctx.broadcast()
+            for n in range(5, 0, -1):
+                await ctx.message("info", "Joining %s in %d s…" % (ssid, n))
+                await asyncio.sleep(COUNTDOWN_STEP)
+            await asyncio.sleep(JOIN_DELAY)
+            if password == "fail" or "5g" in ssid.lower():
+                self.wifi, self.home_ip, self.rssi = NOT_FOUND, "—", 0
+                self._sync_status(ctx)
+                await ctx.message("warning", "Wi-Fi failed: %s not found" % ssid)
+            else:
+                self.wifi, self.home_ip, self.rssi = "Connected", HOME_IP, -55
+                self._sync_status(ctx)
+                await ctx.message("info", "Connected to %s" % ssid)
+        finally:
+            self._restore_buttons()
         self._join_task = None
+        await ctx.broadcast()
 
     def _sync_status(self, ctx):
         ctx.status["device.wifi"] = self.wifi
