@@ -16,7 +16,13 @@ TYPES = {"text", "password", "checkbox", "select", "number", "range",
 
 
 def field_keys():
-    return [(g, k) for g, fields in SETTINGS.items() for k in fields if k != "label"]
+    return [(g, k) for g, fields in SETTINGS.items()
+            for k in fields if k != "label" and fields[k][0] != "button"]
+
+
+def button_keys():
+    return [(g, k) for g, fields in SETTINGS.items()
+            for k in fields if k != "label" and fields[k][0] == "button"]
 
 
 def test_groups_and_counts():
@@ -24,6 +30,10 @@ def test_groups_and_counts():
     assert set(STATUS) == {"device"}
     keys = field_keys()
     assert len(keys) == 19
+    buttons = button_keys()
+    assert buttons == [("wifi", "scan"), ("wifi", "join")]
+    assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
+    assert SETTINGS["wifi"]["join"][2]["enabled"] is True
     types = [SETTINGS[g][k][0] for g, k in keys]
     assert set(types) == TYPES
     assert types.count("select") == 2
@@ -73,6 +83,8 @@ def make_ctx():
 def fast_join(monkeypatch):
     monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 0)
     monkeypatch.setattr(demo_profile, "JOIN_DELAY", 0)
+    monkeypatch.setattr(demo_profile, "SCAN_DELAY", 0)
+    monkeypatch.setattr(demo_profile, "SCAN_COOLDOWN", 0)
 
 
 def seeded():
@@ -127,11 +139,16 @@ def test_apply_inactive_pin_discards():
     assert msg
 
 
-def test_save_joins_and_5g_fails():
+def test_join_button_joins_and_5g_fails():
     async def run(ssid):
         demo, ctx, sent = seeded()
         await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": ssid}]}}, ctx)
+        assert ctx.status["device.wifi"] == ("Idle" if ssid == "" else "Connected")
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        if ssid:
+            assert SETTINGS["wifi"]["join"][2]["enabled"] is False
         await demo.wait_idle()
+        assert SETTINGS["wifi"]["join"][2]["enabled"] is True
         return ctx, sent
 
     ctx, sent = asyncio.run(run("Home5G"))
@@ -144,6 +161,22 @@ def test_save_joins_and_5g_fails():
 
     ctx, _ = asyncio.run(run(""))
     assert ctx.status["device.wifi"] == "Idle"
+    assert "wifi.ssid" in ctx.applied
+    assert ctx.applied["wifi.password"] == ""
+
+
+def test_scan_button_populates_options_and_cooldown_disables():
+    async def run():
+        demo, ctx, sent = seeded()
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is False
+        assert await demo.press("wifi", "scan", ctx) in ("disabled", "busy")
+        await demo.wait_idle()
+        opts = SETTINGS["wifi"]["ssid"][2]["options"]
+        assert [o[0] for o in opts] == ["HomeNet", "CafeGuest", "Office 5g"]
+        assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
+        assert any("Found 3 networks" in text for _, text in sent)
+    asyncio.run(run())
 
 
 def test_empty_ssid_clears_applied_password():
@@ -170,6 +203,7 @@ def test_save_snapshots_before_join_when_message_awaits():
         await demo.save({"wifi": {"ssid": ["text", "SSID", {"value": "HomeNet2"}]}}, ctx)
         assert demo.saved_wifi == ("Connected", demo_profile.HOME_IP, -55)
         assert demo.saved["wifi.ssid"] == "HomeNet2"
+        assert await demo.press("wifi", "join", ctx) == "ok"
         await demo.wait_idle()
         assert demo.wifi == "Connected"
         await demo.reset(ctx)

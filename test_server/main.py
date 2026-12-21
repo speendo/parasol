@@ -140,7 +140,7 @@ _upload_timeout_ms = 0
 async def startup():
     for group_id, fields in SETTINGS.items():
         for key, field_def in fields.items():
-            if key == "label":
+            if key == "label" or field_def[0] == "button":
                 continue
             opts = field_def[2]
             val = opts.get("value", "")
@@ -171,7 +171,7 @@ def build_settings():
             ftype, flabel, fopts = field_def
             opts = dict(fopts)
             store_key = group_id + "." + key
-            if store_key in applied_store:
+            if ftype != "button" and store_key in applied_store:
                 opts["value"] = applied_store[store_key]
             group[key] = [ftype, flabel, opts]
         if demo and "label" in fields:
@@ -305,8 +305,8 @@ async def api_settings_save(request: Request, background_tasks: BackgroundTasks)
             if not isinstance(field_def, list) or len(field_def) < 3:
                 continue
             s_entry = schema.get(key)
-            if s_entry is not None and s_entry[0] == "file":
-                continue  # PRSL_FILE: labels only change via the upload path
+            if s_entry is not None and s_entry[0] in ("file", "button"):
+                continue  # PRSL_FILE labels and buttons do not take values
             opts = field_def[2]
             if "value" in opts:
                 store_key = group_id + "." + key
@@ -333,6 +333,32 @@ async def api_settings_save(request: Request, background_tasks: BackgroundTasks)
     await broadcast_settings()
     return {}
 
+
+
+@app.post("/api/button")
+async def api_button(request: Request):
+    if demo is None:
+        return PlainTextResponse("Not Found", status_code=404)
+    try:
+        body = await request.json()
+    except Exception:
+        return PlainTextResponse("Invalid request", status_code=400)
+    group = body.get("group") if isinstance(body, dict) else None
+    key = body.get("key") if isinstance(body, dict) else None
+    if not isinstance(group, str) or not isinstance(key, str):
+        return PlainTextResponse("Invalid request", status_code=400)
+    defn = SETTINGS.get(group, {}).get(key)
+    if not isinstance(defn, list) or defn[0] != "button":
+        return PlainTextResponse("Unknown button", status_code=404)
+    result = await demo.press(group, key, demo_ctx())
+    if result == "disabled":
+        return PlainTextResponse("Button unavailable", status_code=409)
+    if result == "busy":
+        return PlainTextResponse("Button busy", status_code=409)
+    if result == "unknown":
+        return PlainTextResponse("Unknown button", status_code=404)
+    await broadcast_settings()
+    return {}
 
 
 @app.websocket("/api/events")
@@ -391,7 +417,7 @@ async def events_ws(ws: WebSocket):
                             applied += 1
                         elif store_key == "gpio.discard":
                             pass                   # accepted, stored value untouched
-                        elif schema_entry[0] != "file":
+                        elif schema_entry[0] not in ("file", "button"):
                             applied_store[store_key] = value
                             _apply_log.append(store_key)
                             applied += 1
@@ -508,8 +534,8 @@ async def api_settings_apply(request: Request):
             if not isinstance(field_arr, list) or len(field_arr) < 3:
                 continue
             s_entry = schema_entry.get(field_key)
-            if s_entry is not None and s_entry[0] == "file":
-                continue  # PRSL_FILE: labels only change via the upload path
+            if s_entry is not None and s_entry[0] in ("file", "button"):
+                continue  # PRSL_FILE labels and buttons do not take values
             store_key = group_key + "." + field_key
             applied_store[store_key] = field_arr[2].get("value", "")
     global _dirty
@@ -766,12 +792,15 @@ async def api_test_reset_demo():
     if demo is None:
         return PlainTextResponse("Not Found", status_code=404)
     old_task = demo._join_task
+    old_scan = demo._scan_task
     demo._cancel_join()
-    if old_task is not None:
-        try:
-            await old_task
-        except asyncio.CancelledError:
-            pass
+    demo._cancel_scan()
+    for task in (old_task, old_scan):
+        if task is not None:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     nvs_store.clear()
     applied_store.clear()
     status_store.clear()

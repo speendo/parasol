@@ -15,11 +15,38 @@ _raw = json.loads((Path(__file__).with_name("demo_schema.json")).read_text())
 SETTINGS = _raw["settings"]
 STATUS = _raw["status"]
 
+# Preview-only additions for trying the v0.12 controls before the shared demo
+# schema, firmware, and showcase are migrated.
+_wifi = SETTINGS["wifi"]
+_wifi["ssid"][2]["options"] = []
+_wifi["scan"] = ["button", "Scan", {
+    "enabled": True, "variant": "secondary",
+    "help": "Find nearby 2.4 GHz networks",
+}]
+_wifi["join"] = ["button", "Join", {
+    "enabled": True, "help": "Connect to the saved network",
+}]
+SETTINGS["wifi"] = {k: _wifi[k] for k in
+                    ("label", "ssid", "scan", "password", "join", "auto_join")}
+BUTTON_DEFAULTS = {}
+for _gid, _fields in SETTINGS.items():
+    for _key, _def in _fields.items():
+        if isinstance(_def, list) and _def and _def[0] == "button":
+            BUTTON_DEFAULTS[_gid + "." + _key] = dict(_def[2])
+
+SCAN_NAMES = [
+    ("HomeNet", "HomeNet (-48 dBm)"),
+    ("CafeGuest", "CafeGuest (-67 dBm)"),
+    ("Office 5g", "Office 5g (-80 dBm)"),
+]
+
 MASK = "********"
 PASS_MIN = 8
 PASS_MAX = 63
 COUNTDOWN_STEP = 1.0
 JOIN_DELAY = 1.5
+SCAN_DELAY = 0.5
+SCAN_COOLDOWN = 3.0
 HOME_IP = "192.168.1.42"
 NOT_FOUND = "Failed: not found"
 
@@ -46,15 +73,18 @@ class DemoRuntime:
         self.home_ip = HOME_IP
         self.rssi = -55
         self._join_task = None
+        self._scan_task = None
+        self._scanning = False
         self._tick = 0
         self._change_count = 0
 
     # ── seed / state ────────────────────────────────────────────
 
     def seed(self, nvs, applied, status):
+        self._reset_controls()
         for group_id, fields in SETTINGS.items():
             for key, field_def in fields.items():
-                if key == "label":
+                if key == "label" or field_def[0] == "button":
                     continue
                 store_key = group_id + "." + key
                 value = field_def[2].get("value", "")
@@ -113,7 +143,7 @@ class DemoRuntime:
             for key, field_arr in fields.items():
                 if key == "label" or key not in schema:
                     continue
-                if schema[key][0] == "file":
+                if schema[key][0] in ("file", "button"):
                     continue
                 if not isinstance(field_arr, list) or len(field_arr) < 3:
                     continue
@@ -124,7 +154,6 @@ class DemoRuntime:
                     await ctx.message("info", msg)
 
         ssid = ctx.applied.get("wifi.ssid", "")
-        should_join = False
         if ssid == "":
             self._cancel_join()
             self.password = ""
@@ -132,13 +161,6 @@ class DemoRuntime:
             self.wifi, self.home_ip, self.rssi = "Idle", "—", 0
             self._sync_status(ctx)
             await ctx.message("info", "Wi-Fi cleared")
-        elif not self.password:
-            await ctx.message("warning", "Enter a Wi-Fi password")
-        elif ssid != self.saved.get("wifi.ssid") or self.password != self.saved_password:
-            # Snapshot before scheduling the async join: scheduling first can
-            # let the join task set "Joining" before saved_wifi is captured
-            # (especially when a demo message awaits below).
-            should_join = True
 
         if ctx.applied.get("file.contents") is not None:
             ctx.applied["file.notes"] = "notes.txt"
@@ -161,8 +183,6 @@ class DemoRuntime:
             self._change_count += 1
             ctx.applied["owner.email"] = "changed%d@example.com" % self._change_count
             await ctx.message("info", "Simulated a server change to Owner email")
-        if should_join:
-            self._schedule_join(ssid, ctx)
         return simulate
 
     async def upload_end(self, name, body, ctx):
@@ -182,36 +202,105 @@ class DemoRuntime:
 
     async def reset(self, ctx):
         self._cancel_join()
+        self._cancel_scan()
+        self._reset_controls()
         self._restore_saved(ctx)
         await ctx.message("info",
                           "Changes discarded — Reset is not a factory reset")
 
     async def reboot(self, ctx):
         self._cancel_join()
+        self._cancel_scan()
+        self._reset_controls()
         self._restore_saved(ctx)
 
     async def wait_idle(self):
-        task = self._join_task
-        if task is None:
-            return
-        self._join_task = None
+        for attr in ("_join_task", "_scan_task"):
+            task = getattr(self, attr)
+            if task is None:
+                continue
+            setattr(self, attr, None)
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    # ── buttons / scan / join ─────────────────────────────────
+
+    def _reset_controls(self):
+        for sk, opts in BUTTON_DEFAULTS.items():
+            group, key = sk.split(".", 1)
+            SETTINGS[group][key][2] = dict(opts)
+        SETTINGS["wifi"]["ssid"][2]["options"] = []
+
+    def _set_button(self, group, key, **changes):
+        opts = SETTINGS[group][key][2]
+        opts.update(changes)
+
+    async def press(self, group, key, ctx):
+        defn = SETTINGS.get(group, {}).get(key)
+        if not isinstance(defn, list) or defn[0] != "button":
+            return "unknown"
+        if defn[2].get("enabled") is False:
+            return "disabled"
+        if group == "wifi" and key == "scan":
+            if self._scanning or self._scan_task is not None:
+                return "busy"
+            await self._start_scan(ctx)
+            return "ok"
+        if group == "wifi" and key == "join":
+            if self._join_task is not None:
+                return "busy"
+            await self._start_join(ctx)
+            return "ok"
+        return "unknown"
+
+    async def _start_scan(self, ctx):
+        self._scanning = True
+        self._set_button("wifi", "scan", enabled=False, help="Scanning…")
+        await ctx.broadcast()
+        self._scan_task = asyncio.create_task(self._scan(ctx))
+
+    async def _scan(self, ctx):
         try:
-            await task
-        except asyncio.CancelledError:
-            pass
+            await asyncio.sleep(SCAN_DELAY)
+            SETTINGS["wifi"]["ssid"][2]["options"] = [list(p) for p in SCAN_NAMES]
+            self._set_button("wifi", "scan", enabled=False,
+                             help="Try again shortly")
+            await ctx.broadcast()
+            await ctx.message("info", "Found %d networks" % len(SCAN_NAMES))
+            await asyncio.sleep(SCAN_COOLDOWN)
+        finally:
+            self._scanning = False
+        self._set_button("wifi", "scan", enabled=True,
+                         help=BUTTON_DEFAULTS["wifi.scan"]["help"])
+        await ctx.broadcast()
 
-    # ── join ───────────────────────────────────────────────────
+    def _cancel_scan(self):
+        if self._scan_task is not None:
+            self._scan_task.cancel()
+            self._scan_task = None
+        self._scanning = False
 
-    def _schedule_join(self, ssid, ctx):
-        self._cancel_join()
-        self._join_task = asyncio.create_task(self._join(ssid, ctx))
+    async def _start_join(self, ctx):
+        ssid = self.saved.get("wifi.ssid", "")
+        if not ssid:
+            await ctx.message("warning", "Save a Wi-Fi network first")
+            return
+        if not self.saved_password:
+            await ctx.message("warning", "Save a Wi-Fi password first")
+            return
+        self._set_button("wifi", "join", enabled=False, help="Joining…")
+        await ctx.broadcast()
+        self._join_task = asyncio.create_task(
+            self._join(ssid, self.saved_password, ctx))
 
     def _cancel_join(self):
         if self._join_task is not None:
             self._join_task.cancel()
             self._join_task = None
 
-    async def _join(self, ssid, ctx):
+    async def _join(self, ssid, password, ctx):
         self.wifi, self.home_ip, self.rssi = "Joining", "—", 0
         self._sync_status(ctx)
         await ctx.broadcast()
@@ -219,7 +308,7 @@ class DemoRuntime:
             await ctx.message("info", "Joining %s in %d s…" % (ssid, n))
             await asyncio.sleep(COUNTDOWN_STEP)
         await asyncio.sleep(JOIN_DELAY)
-        if "5g" in ssid.lower():
+        if password == "fail" or "5g" in ssid.lower():
             self.wifi, self.home_ip, self.rssi = NOT_FOUND, "—", 0
             self._sync_status(ctx)
             await ctx.message("warning", "Wi-Fi failed: %s not found" % ssid)
@@ -227,6 +316,8 @@ class DemoRuntime:
             self.wifi, self.home_ip, self.rssi = "Connected", HOME_IP, -55
             self._sync_status(ctx)
             await ctx.message("info", "Connected to %s" % ssid)
+        self._set_button("wifi", "join", enabled=True,
+                         help=BUTTON_DEFAULTS["wifi.join"]["help"])
         await ctx.broadcast()
 
     def _sync_status(self, ctx):
