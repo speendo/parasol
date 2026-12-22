@@ -15,21 +15,6 @@ _raw = json.loads((Path(__file__).with_name("demo_schema.json")).read_text())
 SETTINGS = _raw["settings"]
 STATUS = _raw["status"]
 
-# Preview-only additions for trying the v0.12 controls before the shared demo
-# schema, firmware, and showcase are migrated.
-_wifi = SETTINGS["wifi"]
-_wifi["ssid"][2]["value"] = ""
-_wifi["password"][2]["value"] = ""
-_wifi["ssid"][2]["options"] = []
-_wifi["scan"] = ["button", "Scan", {
-    "enabled": True, "variant": "secondary",
-    "help": "Find nearby 2.4 GHz networks",
-}]
-_wifi["join"] = ["button", "Join", {
-    "enabled": True, "help": "Connect to the saved network",
-}]
-SETTINGS["wifi"] = {k: _wifi[k] for k in
-                    ("label", "ssid", "scan", "password", "join", "auto_join")}
 BUTTON_DEFAULTS = {}
 for _gid, _fields in SETTINGS.items():
     for _key, _def in _fields.items():
@@ -162,7 +147,8 @@ class DemoRuntime:
         if isinstance(wifi, dict) and "ssid" in wifi:
             ssid = ctx.applied.get("wifi.ssid", "")
             if ssid == "":
-                self._cancel_join()
+                await self._cancel_tasks()
+                self._reset_controls()
                 self.password = ""
                 ctx.applied["wifi.password"] = ""
                 self.wifi, self.home_ip, self.rssi = "Idle", "—", 0

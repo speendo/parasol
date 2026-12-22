@@ -32,8 +32,17 @@ def test_groups_and_counts():
     assert len(keys) == 19
     buttons = button_keys()
     assert buttons == [("wifi", "scan"), ("wifi", "join")]
-    assert SETTINGS["wifi"]["scan"][2]["enabled"] is True
-    assert SETTINGS["wifi"]["join"][2]["enabled"] is True
+    assert list(SETTINGS["wifi"]) == [
+        "label", "ssid", "scan", "password", "join", "auto_join"]
+    assert SETTINGS["wifi"]["ssid"][2]["value"] == ""
+    assert SETTINGS["wifi"]["ssid"][2]["options"] == []
+    assert SETTINGS["wifi"]["password"][2]["value"] == ""
+    assert SETTINGS["wifi"]["scan"][1:] == ["Scan", {
+        "enabled": True, "variant": "secondary",
+        "help": "Find nearby 2.4 GHz networks"}]
+    assert SETTINGS["wifi"]["join"][1:] == ["Join", {
+        "enabled": True,
+        "help": "Connect using the SSID and password above"}]
     types = [SETTINGS[g][k][0] for g, k in keys]
     assert set(types) == TYPES
     assert types.count("select") == 2
@@ -319,6 +328,114 @@ def test_reset_cancels_scan_and_restores_controls(monkeypatch):
     asyncio.run(run())
 
 
+def test_save_alone_does_not_start_join():
+    async def run():
+        demo, ctx, sent = seeded()
+        demo.wifi, demo.home_ip, demo.rssi = "Idle", "—", 0
+        demo._sync_status(ctx)
+        await demo.save({"wifi": {
+            "ssid": ["text", "SSID", {"value": "HomeNet"}],
+            "password": ["password", "Password", {"value": "homepass"}],
+        }}, ctx)
+        assert demo._join_task is None
+        assert demo.wifi == "Idle"
+        assert not any("Joining" in text for _, text in sent)
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await demo.wait_idle()
+        assert demo.wifi == "Connected"
+    asyncio.run(run())
+
+
+def test_save_empty_ssid_cancels_scan_and_join(monkeypatch):
+    monkeypatch.setattr(demo_profile, "SCAN_DELAY", 5.0)
+    monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 5.0)
+
+    async def run_scan():
+        demo, ctx, _ = seeded()
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await asyncio.sleep(0)
+        task = demo._scan_task
+        assert task is not None and not task.done()
+        await demo.save({"wifi": {
+            "ssid": ["text", "SSID", {"value": ""}],
+        }}, ctx)
+        assert task.cancelled()
+        assert demo._scan_task is None
+        assert demo._scanning is False
+        assert SETTINGS["wifi"]["ssid"][2]["options"] == []
+        assert SETTINGS["wifi"]["scan"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.scan"]
+        assert SETTINGS["wifi"]["join"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.join"]
+        assert demo.password == ""
+        assert ctx.applied["wifi.password"] == ""
+        assert ctx.status["device.wifi"] == "Idle"
+
+    async def run_join():
+        demo, ctx, _ = seeded()
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await asyncio.sleep(0)
+        task = demo._join_task
+        assert task is not None and not task.done()
+        await demo.save({"wifi": {
+            "ssid": ["text", "SSID", {"value": ""}],
+        }}, ctx)
+        assert task.cancelled()
+        assert demo._join_task is None
+        assert SETTINGS["wifi"]["scan"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.scan"]
+        assert SETTINGS["wifi"]["join"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.join"]
+        assert ctx.status["device.wifi"] == "Idle"
+
+    asyncio.run(run_scan())
+    asyncio.run(run_join())
+
+
+def test_reboot_cancels_scan_and_join_and_restores_controls(monkeypatch):
+    monkeypatch.setattr(demo_profile, "SCAN_DELAY", 5.0)
+    monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 5.0)
+
+    async def run_scan():
+        demo, ctx, _ = seeded()
+        SETTINGS["wifi"]["ssid"][2]["options"] = [["Old", "Old"]]
+        assert await demo.press("wifi", "scan", ctx) == "ok"
+        await asyncio.sleep(0)
+        task = demo._scan_task
+        assert task is not None and not task.done()
+        await demo.reboot(ctx)
+        assert task.cancelled()
+        assert demo._scan_task is None
+        assert demo._scanning is False
+        assert SETTINGS["wifi"]["ssid"][2]["options"] == []
+        assert SETTINGS["wifi"]["scan"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.scan"]
+        assert SETTINGS["wifi"]["join"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.join"]
+
+    async def run_join():
+        demo, ctx, _ = seeded()
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await asyncio.sleep(0)
+        task = demo._join_task
+        assert task is not None and not task.done()
+        await demo.reboot(ctx)
+        assert task.cancelled()
+        assert demo._join_task is None
+        assert SETTINGS["wifi"]["scan"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.scan"]
+        assert SETTINGS["wifi"]["join"][2] == \
+            demo_profile.BUTTON_DEFAULTS["wifi.join"]
+        assert ctx.status["device.wifi"] == "Connected"
+
+    asyncio.run(run_scan())
+    asyncio.run(run_join())
+
+
 def test_reset_cancels_join_and_restores_controls(monkeypatch):
     monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 5.0)
 
@@ -504,4 +621,27 @@ def test_reset_demo_endpoint_404_without_demo():
         "from test_server.main import app\n"
         "assert TestClient(app).post('/api/test/reset-demo').status_code == 404\n"
     )
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
+def test_ws_apply_ignores_button_entries():
+    env = dict(os.environ, PARASOL_DEMO="1")
+    code = """
+from fastapi.testclient import TestClient
+from test_server.main import app
+with TestClient(app) as c:
+    with c.websocket_connect('/api/events') as ws:
+        assert ws.receive_json()['type'] == 'status'
+        assert ws.receive_json()['type'] == 'settings'
+        ws.send_json({'action': 'apply', 'i': 1, 'data': {
+            'wifi': {'scan': ['button', 'Scan', {'enabled': False}]}
+        }})
+        while True:
+            msg = ws.receive_json()
+            if msg.get('type') == 'ack':
+                break
+    settings = c.get('/api/settings').json()
+    assert settings['_meta']['dirty'] is False, settings['_meta']
+    assert 'value' not in settings['wifi']['scan'][2], settings['wifi']['scan']
+"""
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)

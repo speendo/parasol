@@ -85,19 +85,30 @@ network.
   timing out, or aborting an upload discards the RAM buffer and leaves
   `/notes.txt` untouched (one `Upload ABORT` on serial).
 - **Wi-Fi (optional):** enter a 2.4 GHz SSID and a WPA2 password (8–63
-  characters) and Save. The console/page counts down 5…1 seconds; `loop()`
-  then joins. The page may briefly drop when the AP follows the STA channel and
-  reconnects automatically. On success Wi-Fi says Connected and Home IP appears.
-  A wrong password retries three times, 10 seconds apart, then shows
-  `Failed: password` and a warning while the management AP stays reachable.
-  Saving an empty SSID clears the saved network and returns to Idle; `forget` on
-  serial does the same immediately. After apply the password field shows
-  `********`; the real value is never shown again, logged, or broadcast.
+  characters), or press **Scan** to fill the SSID suggestions from nearby
+  networks; manual entry remains available for hidden networks. Scan shows
+  `Scanning…`, then `Try again in 3 s` through `1 s`, disabling Join during the
+  scan and cooldown. **Save** persists the credentials only. **Join** uses the
+  current applied SSID/password whether or not they were saved, shows
+  `Joining…`, and counts down 5…1 seconds; `loop()` then joins. The page may
+  briefly drop when the AP follows the STA channel and reconnects automatically.
+  On success Wi-Fi says Connected and Home IP appears. A wrong password retries
+  three times, 10 seconds apart, then shows `Failed: password` and a warning
+  while the management AP stays reachable. A scan with no results clears the
+  suggestions and reports `No networks found`; a failed scan reports
+  `Scan failed` and keeps the previous suggestions. Saving an empty SSID cancels
+  active Wi-Fi work, clears the network and suggestions, and returns to Idle;
+  `forget` on serial does the same. After apply the password field shows
+  `********`; the real value is never shown again, logged, or broadcast. The
+  SSID suggestions use the browser-native datalist; Firefox can show an empty or
+  stale suggestion popup after clearing or dynamic updates, so type the value
+  directly or leave and re-enter the field if needed.
 - **Serial:** `help`, `text <line>` (writes `/notes.txt`, pushes the new value;
   apply it in the dialog), `msg <info|warning|error> <text>`, `status` (settings
   and status values, including Owner fields; password masked), `ap`, `forget`,
-  `scan` (test/troubleshooting helper; the AP may blip), and `stop` (test hook:
-  calls `prsl_stop()`, aborts an upload once, then reboots after 2 seconds).
+  `scan` (uses the same asynchronous scan state; prints `Scan busy` if Wi-Fi
+  work is active; the AP may blip), and `stop` (test hook: calls `prsl_stop()`,
+  aborts an upload once, then reboots after 2 seconds).
 - **Demo:** choose a Message level and text; Save emits that message (leave the
   level selected to keep it on each Save; choose None to stop). Check Simulate
   server change to test the dialog: Save resets the checkbox before the saved
@@ -114,8 +125,10 @@ network.
 
 Field edits apply live on blur/change (the password is captured then masked,
 but not persisted). Save persists settings to NVS and writes `/notes.txt` to
-LittleFS, then clears the dirty flag. An applied value is lost on reboot if not
-saved. If the server changes a field, the browser opens the `Field | Yours |
+LittleFS, then clears the dirty flag; Save alone never starts a Wi-Fi join.
+Join starts a connection with the current applied SSID/password, saved or not,
+and does not save or clear dirty state. An applied value is lost on reboot if
+not saved. If the server changes a field, the browser opens the `Field | Yours |
 Server` dialog; Save waits until you choose **Apply server** or **Keep mine**.
 A same-tab upload applies silently when the form is untouched; other tabs still
 get the dialog.
@@ -132,10 +145,12 @@ is [`docs/release/0.11-hardware.md`](../../docs/release/0.11-hardware.md).
       onboard mono LED; brightness/mode/enabled work and blink is visible.
 - [ ] RGB output works on GPIO4; switching back stops the pixel and restarts
       PWM; inactive-pin edit snaps back with an info message and unchanged pin.
+- [ ] (Wi-Fi) Scan fills SSID suggestions, then shows the 3 s cooldown; Save
+      does not join; Join with unsaved credentials counts down and joins; Home
+      IP appears; page reconnects without a stale connection error.
 - [ ] (Wi-Fi) Wrong password ends in `Failed: password` plus warning; AP stays
-      reachable.
-- [ ] (Wi-Fi) Correct credentials count down and join; Home IP appears; page
-      reconnects without a stale connection error.
+      reachable. Reset/reboot and an empty-SSID Save cancel scan/join and restore
+      the buttons and suggestions.
 - [ ] Password shows `********` after apply; serial never shows it; a second
       browser sees only the mask.
 - [ ] Upload `.txt`: same-tab applies silently and Save stays available; another
@@ -204,8 +219,8 @@ commented header explaining its role.
   field and check browser validation.
 - **STA join fails:** use a 2.4 GHz WPA2 network, retype the password, check
   `status`/the Wi-Fi row for `Failed: password/not found/timeout`, and try
-  `scan`. Three attempts run 10 seconds apart; Save again or reboot to retry.
-  The AP remains available throughout.
+  `scan`. Three attempts run 10 seconds apart; press Join again or reboot to
+  retry. The AP remains available throughout.
 - **LED is dark:** check Output selects the mode you wired, pin 2 (mono) or pin
   4 (RGB), Brightness > 0, Enabled on, and the LED polarity/resistor.
 - **No serial port:** install the USB-serial driver if needed, use a data cable,

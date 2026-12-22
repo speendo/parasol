@@ -40,6 +40,7 @@
  * See ../../API_REFERENCE.md for the full Parasol library contract.
  */
 #include "prsl.h"
+#include "scan_options.h"
 #include "WiFi.h"
 #include "ESPAsyncWebServer.h"
 #include <LittleFS.h>
@@ -108,6 +109,12 @@
 #define JOIN_RETRY_COUNT       3
 #define JOIN_RETRY_MS          10000
 #define JOIN_TIMEOUT_MS        10000
+
+/* Wi-Fi scan timings and bounds. */
+#define SCAN_START_DELAY_MS    100
+#define SCAN_COOLDOWN_MS       3000
+#define SCAN_INPUT_MAX         32
+#define SCAN_MAX_OPTIONS       16
 
 /* Periodic status and lifecycle timings. */
 #define STATUS_TICK_MS         3000
@@ -185,6 +192,23 @@ static unsigned long g_join_print_at;
 static unsigned long g_attempt_at;
 static volatile uint8_t g_disconnect_reason;
 
+/* Async Wi-Fi scan state. Loop owns all WiFi scan calls; callbacks only set
+ * request flags and update button presentation. */
+enum {
+    SCAN_IDLE,
+    SCAN_PENDING,
+    SCAN_RUNNING,
+    SCAN_COOLDOWN
+};
+static int g_scan_state = SCAN_IDLE;
+static volatile bool g_scan_start_req;
+static volatile bool g_scan_cancel_req;
+static unsigned long g_scan_start_at;
+static unsigned long g_scan_cooldown_at;
+static unsigned long g_scan_tick_at;
+static int g_scan_help_secs;
+static bool g_scan_serial;
+
 /* Status, logging, reboot, and Demo state. */
 static int g_log_level = DEF_LOG_LEVEL;
 static unsigned long g_last_status_ms;
@@ -219,6 +243,12 @@ static void load_saved_wifi(void);
 static void cancel_join(void);
 static void schedule_join(const char *ssid, bool countdown);
 static void wifi_status(int state, const char *text, const char *ip);
+static void refresh_wifi_buttons(void);
+static void scan_loop(void);
+
+/* Button callbacks referenced by the schema registration below. */
+static esp_err_t on_scan_press(void);
+static esp_err_t on_join_press(void);
 
 /* Field callbacks referenced by the schema registration below. */
 static const char *get_ssid(void);
@@ -280,6 +310,14 @@ static void register_fields(void) {
     };
     prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
 
+    /* Scan */
+    static const prsl_button_opts_t scan_btn_opts = {
+        .on_press = on_scan_press,
+        .help     = "Find nearby 2.4 GHz networks",
+        .variant  = PRSL_BUTTON_SECONDARY,
+    };
+    prsl_add_button("wifi", "scan", "Scan", &scan_btn_opts);
+
     /* Password */
     static const prsl_field_opts_t password_opts = {
         .on_get = get_password,
@@ -288,6 +326,13 @@ static void register_fields(void) {
         .attrs  = "{'maxlength':64}",
     };
     prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
+
+    /* Join */
+    static const prsl_button_opts_t join_btn_opts = {
+        .on_press = on_join_press,
+        .help     = "Connect using the SSID and password above",
+    };
+    prsl_add_button("wifi", "join", "Join", &join_btn_opts);
 
     /* Auto-join on boot */
     static const prsl_field_opts_t auto_join_opts = {
@@ -907,8 +952,7 @@ static esp_err_t on_notes_upload(prsl_upload_t *u) {
  *   5. if Demo "Simulate server change" was checked, change Owner email AFTER
  *      the snapshot, push it once the Save HTTP response has flushed, and stay
  *      dirty so Save remains available; Reset restores the snapshot;
- *   6. schedule a Wi-Fi join if the credentials changed or the last attempt
- *      failed.
+ *   6. persist credentials only; Join is an explicit button action.
  */
 static esp_err_t on_save(void) {
     /* A newer Save supersedes an older Demo dirty push still waiting in loop. */
@@ -929,6 +973,7 @@ static esp_err_t on_save(void) {
     if (clear_wifi) {
         /* Empty SSID is the UI equivalent of serial "forget". */
         cancel_join();
+        g_scan_cancel_req = true;
         WiFi.disconnect(false, false);
         g_pass[0] = '\0';
         g_pass_set = g_pass_pending = false;
@@ -1010,14 +1055,7 @@ static esp_err_t on_save(void) {
         g_demo_dirty_pending = true;
     }
 
-    if (!clear_wifi) {
-        if (!(g_pass_set && strlen(g_pass) >= PASS_MIN)) {
-            prsl_message(PRSL_MSG_WARNING, "Enter a Wi-Fi password");
-            log_line(LOG_WARN, "Wi-Fi not joined: password required");
-        } else if (wifi_changed || g_wifi_state == WIFI_FAILED) {
-            schedule_join(ssid, true);
-        }
-    }
+    (void)wifi_changed;
     return ESP_OK;
 }
 
@@ -1027,6 +1065,7 @@ static esp_err_t on_reset(void) {
     g_demo_dirty_pending = false;
     g_upload_len = 0;
     cancel_join();
+    g_scan_cancel_req = true;
     if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);
     load_saved_wifi();
     load_note_from_fs();
@@ -1054,6 +1093,7 @@ static esp_err_t on_reboot(void) {
     g_demo_dirty_pending = false;
     g_demo_dirty_at = 0;
     cancel_join();
+    g_scan_cancel_req = true;
     prsl_message(PRSL_MSG_INFO, "Rebooting…");
     Serial.println("Rebooting…");
     g_reboot_at = millis() + REBOOT_DELAY_MS;
@@ -1412,12 +1452,62 @@ static void led_apply(void) {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  DEMO INTERNALS — WI-FI STATE MACHINE
- *  The AP stays up; joins happen at boot and Save, with three retries.
+ *  The AP stays up; async scans run on request, and joins start at boot or
+ *  from the Join button, with three retries.
  *
  *  WiFi.* calls are Arduino-ESP32 APIs. on_wifi_event(), wifi_status(),
  *  cancel_join(), schedule_join(), begin_join_attempt(), take_wifi_fail(), and
  *  wifi_loop() are our local helpers used by on_save(), on_reset(), and loop().
  * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Local helper: true while the join state machine is running. */
+static bool wifi_join_active(void) {
+    return g_wifi_state == WIFI_COUNTDOWN ||
+           g_wifi_state == WIFI_JOINING ||
+           g_wifi_state == WIFI_RETRY_WAIT;
+}
+
+/* Local helper: true while a scan (including its pending request or cooldown)
+ * is active. */
+static bool wifi_scan_active(void) {
+    return g_scan_state != SCAN_IDLE || g_scan_start_req;
+}
+
+/* Local button helper: prsl_set_button() copies the strings, so short-lived
+ * help buffers are safe. Variant/outline are always supplied explicitly. */
+static void set_wifi_button(const char *key, const char *label, const char *help,
+                            prsl_button_variant_t variant, bool enabled) {
+    prsl_button_state_t state = {
+        .label = label,
+        .help = help,
+        .variant = variant,
+        .outline = false,
+        .enabled = enabled,
+    };
+    prsl_set_button("wifi", key, &state);
+}
+
+/* Single source of truth for both Wi-Fi buttons' enabled/help state. */
+static void refresh_wifi_buttons(void) {
+    bool joining = wifi_join_active();
+    bool scanning = wifi_scan_active();
+    bool scan_enabled = !joining && !scanning;
+    bool join_enabled = !joining && !scanning;
+
+    char scan_help[32] = "Find nearby 2.4 GHz networks";
+    if (scanning) {
+        if (g_scan_state == SCAN_COOLDOWN) {
+            snprintf(scan_help, sizeof scan_help, "Try again in %d s",
+                     g_scan_help_secs);
+        } else {
+            snprintf(scan_help, sizeof scan_help, "%s", "Scanning…");
+        }
+    }
+    set_wifi_button("scan", "Scan", scan_help, PRSL_BUTTON_SECONDARY, scan_enabled);
+    set_wifi_button("join", "Join",
+                    joining ? "Joining…" : "Connect using the SSID and password above",
+                    PRSL_BUTTON_PRIMARY, join_enabled);
+}
 
 /* Local helper registered with Arduino WiFi.onEvent: keep the last disconnect
  * reason from the Wi-Fi event task. The main loop turns it into the user-facing
@@ -1428,12 +1518,14 @@ static void on_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
 }
 
 /* Local state-machine helper: update cached status text and ask loop() to
- * broadcast the status rows. */
+ * broadcast the status rows. Also refreshes the Wi-Fi buttons for every join
+ * transition (boot auto-join, reconnect, success, failure, reset). */
 static void wifi_status(int state, const char *text, const char *ip) {
     g_wifi_state = state;
     snprintf(g_wifi_text, sizeof g_wifi_text, "%s", text);
     snprintf(g_home_ip, sizeof g_home_ip, "%s", ip);
     g_status_dirty = true;
+    refresh_wifi_buttons();
 }
 
 /* Local state-machine helper: cancel any pending countdown or join attempt. */
@@ -1461,6 +1553,176 @@ static void schedule_join(const char *ssid, bool countdown) {
     g_join_begin_at = now + (countdown
         ? JOIN_COUNTDOWN_START * JOIN_COUNTDOWN_STEP_MS : BOOT_SETTLE_MS);
     wifi_status(WIFI_COUNTDOWN, "Joining", "—");
+}
+
+/* Button callback: scan is accepted as a request; loop() owns the scan. */
+static esp_err_t on_scan_press(void) {
+    if (g_scan_cancel_req || wifi_scan_active() || wifi_join_active())
+        return ESP_ERR_INVALID_STATE;
+    g_scan_start_req = true;
+    g_scan_serial = false;
+    refresh_wifi_buttons();
+    return ESP_OK;
+}
+
+/* Button callback: join with the current applied credentials, saved or not. */
+static esp_err_t on_join_press(void) {
+    if (g_scan_cancel_req || wifi_join_active() || wifi_scan_active())
+        return ESP_ERR_INVALID_STATE;
+    const char *ssid = prsl_get("wifi.ssid");
+    if (!ssid || !ssid[0]) {
+        prsl_message(PRSL_MSG_WARNING, "Enter a Wi-Fi network");
+        return ESP_OK;
+    }
+    if (!g_pass_set || strlen(g_pass) < PASS_MIN) {
+        prsl_message(PRSL_MSG_WARNING, "Enter a Wi-Fi password");
+        return ESP_OK;
+    }
+    schedule_join(ssid, true);
+    return ESP_OK;
+}
+
+/* Local scan helper: report a failed scan and restore the buttons. */
+static void scan_fail(void) {
+    g_scan_state = SCAN_IDLE;
+    g_scan_help_secs = 0;
+    bool was_serial = g_scan_serial;
+    g_scan_serial = false;
+    if (was_serial) Serial.println("Scan failed");
+    prsl_message(PRSL_MSG_WARNING, "Scan failed");
+    log_line(LOG_WARN, "Wi-Fi scan failed");
+    refresh_wifi_buttons();
+}
+
+/* Local scan helper: enter the 3-second cooldown after a completed scan. */
+static void enter_scan_cooldown(void) {
+    unsigned long now = millis();
+    g_scan_state = SCAN_COOLDOWN;
+    g_scan_help_secs = 3;
+    g_scan_cooldown_at = now + SCAN_COOLDOWN_MS;
+    g_scan_tick_at = now + 1000;
+    refresh_wifi_buttons();
+}
+
+/* Local scan helper: read completed results, publish options, message, then
+ * clear working buffers. prsl_set_field_options() copies the strings during
+ * the call; nothing points at these arrays afterwards. */
+static void scan_finish(int found) {
+    DemoScanInput in[SCAN_INPUT_MAX];
+    int in_n = 0;
+    for (int i = 0; i < found && in_n < SCAN_INPUT_MAX; i++) {
+        String ssid = WiFi.SSID(i);
+        if (!ssid.length() || ssid.length() > SSID_MAX) continue;
+        snprintf(in[in_n].ssid, sizeof in[in_n].ssid, "%s", ssid.c_str());
+        in[in_n].rssi = WiFi.RSSI(i);
+        in_n++;
+    }
+    DemoScanOption out[SCAN_MAX_OPTIONS];
+    int count = demo_build_scan_options(in, in_n, out, SCAN_MAX_OPTIONS);
+    WiFi.scanDelete();
+
+    bool ok = true;
+    if (count > 0) {
+        const char *opts[SCAN_MAX_OPTIONS][2];
+        for (int i = 0; i < count; i++) {
+            opts[i][0] = out[i].value;
+            opts[i][1] = out[i].label;
+        }
+        ok = prsl_set_field_options("wifi", "ssid", opts, count) == ESP_OK;
+        if (ok) {
+            if (g_scan_serial) {
+                Serial.printf("Found %d networks:\n", count);
+                for (int i = 0; i < count; i++)
+                    Serial.printf("  %s\n", out[i].label);
+            }
+            char msg[48];
+            snprintf(msg, sizeof msg, "Found %d networks", count);
+            memset(opts, 0, sizeof opts);
+            memset(out, 0, sizeof out);
+            memset(in, 0, sizeof in);
+            prsl_message(PRSL_MSG_INFO, msg);
+            g_scan_serial = false;
+            enter_scan_cooldown();
+            return;
+        }
+        memset(opts, 0, sizeof opts);
+    } else {
+        ok = prsl_set_field_options("wifi", "ssid", NULL, 0) == ESP_OK;
+        if (ok && g_scan_serial) Serial.println("No networks found");
+    }
+    memset(out, 0, sizeof out);
+    memset(in, 0, sizeof in);
+    if (!ok) {
+        scan_fail();
+        return;
+    }
+    if (count == 0) {
+        prsl_message(PRSL_MSG_INFO, "No networks found");
+        g_scan_serial = false;
+        enter_scan_cooldown();
+    }
+}
+
+/* Advance the async scan state machine. Loop owns all WiFi scan calls. */
+static void scan_loop(void) {
+    unsigned long now = millis();
+    if (g_scan_cancel_req) {
+        g_scan_cancel_req = false;
+        g_scan_start_req = false;
+        if (g_scan_state == SCAN_RUNNING) WiFi.scanDelete();
+        g_scan_state = SCAN_IDLE;
+        g_scan_help_secs = 0;
+        g_scan_serial = false;
+        prsl_set_field_options("wifi", "ssid", NULL, 0);
+        refresh_wifi_buttons();
+        return;
+    }
+    if (g_scan_state == SCAN_IDLE && g_scan_start_req) {
+        g_scan_start_req = false;
+        g_scan_state = SCAN_PENDING;
+        g_scan_start_at = now + SCAN_START_DELAY_MS;
+        refresh_wifi_buttons();
+        return;
+    }
+    if (g_scan_state == SCAN_PENDING) {
+        if (now >= g_scan_start_at && !prsl_is_uploading()) {
+            int rc = WiFi.scanNetworks(true);
+            if (rc == WIFI_SCAN_RUNNING) {
+                g_scan_state = SCAN_RUNNING;
+                refresh_wifi_buttons();
+            } else {
+                scan_fail();
+            }
+        }
+        return;
+    }
+    if (g_scan_state == SCAN_RUNNING) {
+        int n = WiFi.scanComplete();
+        if (n == WIFI_SCAN_RUNNING) return;
+        if (n < 0) {
+            WiFi.scanDelete();
+            scan_fail();
+            return;
+        }
+        scan_finish(n);
+        return;
+    }
+    if (g_scan_state == SCAN_COOLDOWN) {
+        if (now >= g_scan_cooldown_at) {
+            g_scan_state = SCAN_IDLE;
+            g_scan_help_secs = 0;
+            refresh_wifi_buttons();
+            return;
+        }
+        if (now >= g_scan_tick_at) {
+            unsigned long rem = g_scan_cooldown_at - now;
+            int secs = (int)((rem + 999) / 1000);
+            if (secs < 1) secs = 1;
+            g_scan_help_secs = secs;
+            g_scan_tick_at = now + 1000;
+            refresh_wifi_buttons();
+        }
+    }
 }
 
 /* Local state-machine helper: start one join attempt via Arduino WiFi.begin().
@@ -1746,6 +2008,7 @@ static void serial_forget(void) {
         nvs_close(h);
     }
     cancel_join();
+    g_scan_cancel_req = true;
     WiFi.disconnect(false, false);
     g_pass[0] = '\0';
     g_pass_set = g_pass_pending = false;
@@ -1771,17 +2034,13 @@ static void serial_command(char *line) {
     else if (!strcmp(line, "ap")) Serial.printf("AP: %s  pass: %s\n", g_ap_ssid, g_ap_pass);
     else if (!strcmp(line, "forget")) serial_forget();
     else if (!strcmp(line, "scan")) {
-        /* Test/troubleshooting helper: scan 2.4 GHz networks (AP may blip). */
-        int n = WiFi.scanNetworks();
-        if (n < 0) Serial.println("Scan failed");
-        else {
-            Serial.printf("Found %d networks:\n", n);
-            for (int i = 0; i < n; i++) {
-                Serial.printf("  %s  RSSI %d  ch %d\n",
-                              WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i),
-                              (int)WiFi.channel(i));
-            }
-            WiFi.scanDelete();
+        /* Test/troubleshooting helper: uses the same async scan state machine. */
+        if (g_scan_cancel_req || wifi_scan_active() || wifi_join_active()) {
+            Serial.println("Scan busy");
+        } else {
+            g_scan_serial = true;
+            g_scan_start_req = true;
+            refresh_wifi_buttons();
         }
     } else if (!strcmp(line, "stop")) {
         /* Test hook for the hardware gate: stop mid-upload, then reboot.
@@ -1932,8 +2191,9 @@ void loop() {
         prsl_push();
     }
 
-    /* Advance Wi-Fi countdown/join/retry state. */
+    /* Advance Wi-Fi countdown/join/retry and async scan state. */
     wifi_loop();
+    scan_loop();
 
     /* Status rows update every 3 s, or immediately after a state change. */
     if (g_status_dirty || now - g_last_status_ms >= STATUS_TICK_MS) {

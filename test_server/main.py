@@ -412,6 +412,8 @@ async def events_ws(ws: WebSocket):
                             continue
                         store_key = group_key + "." + field_key
                         value = field_arr[2].get("value")
+                        if schema_entry[0] in ("file", "button"):
+                            continue  # file labels and buttons take no values
                         if demo:
                             value, msg = demo.apply(store_key, value, ctx)
                             if msg:

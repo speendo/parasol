@@ -193,4 +193,4 @@ def test_demo_schema_matches_firmware_calls():
     regs = guard.parse_registrations(source)
     assert guard.compare(schema, regs) == []
     assert len(regs["groups"]) == 7
-    assert len(regs["controls"]) == 27
+    assert len(regs["controls"]) == 29
