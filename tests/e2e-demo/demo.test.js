@@ -96,7 +96,7 @@ test('Scan refreshes SSID suggestions after a failed Join and cleared SSID', asy
   await expect(join).toBeDisabled()
   await expect(scan).toBeDisabled()
   await expect(page.locator('#status-text')).toHaveText(
-    'Wi-Fi failed: wrong password for Neighbours Wi-Fi', { timeout: 12000 })
+    'Wi-Fi failed: authentication — check the password', { timeout: 12000 })
   await expect(join).toBeEnabled()
   await expect(scan).toBeEnabled()
 

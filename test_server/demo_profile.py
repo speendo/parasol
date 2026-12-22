@@ -36,7 +36,7 @@ JOIN_DELAY = 1.5
 SCAN_DELAY = 0.5
 SCAN_COOLDOWN = 3.0
 HOME_IP = "192.168.1.42"
-FAILED_PASSWORD = "Failed: password"
+FAILED_AUTH = "Failed: authentication"
 
 
 class DemoCtx:
@@ -374,10 +374,10 @@ class DemoRuntime:
                 await asyncio.sleep(COUNTDOWN_STEP)
             await asyncio.sleep(JOIN_DELAY)
             if password == "fail" or ssid.lower() in FAIL_NAMES:
-                self.wifi, self.home_ip, self.rssi = FAILED_PASSWORD, "—", 0
+                self.wifi, self.home_ip, self.rssi = FAILED_AUTH, "—", 0
                 self._sync_status(ctx)
                 await ctx.message("warning",
-                                  "Wi-Fi failed: wrong password for %s" % ssid)
+                                  "Wi-Fi failed: authentication — check the password")
             else:
                 self.wifi, self.home_ip, self.rssi = "Connected", HOME_IP, -55
                 self._sync_status(ctx)

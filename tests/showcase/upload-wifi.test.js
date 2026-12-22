@@ -241,7 +241,7 @@ test('Join uses unsaved SSID and password, keeps dirty, and Reset restores saved
   await expect(save).toBeHidden()
 })
 
-test('Join fails for Neighbours Wi-Fi with the preview wrong-password message', async ({ page }) => {
+test('Join fails for Neighbours Wi-Fi with the preview authentication message', async ({ page }) => {
   test.setTimeout(20000)
   await openWifi(page)
   const ssid = page.locator('[name="wifi.ssid"]')
@@ -255,8 +255,8 @@ test('Join fails for Neighbours Wi-Fi with the preview wrong-password message', 
   await password.blur()
   await join.click()
   await expect(status).toHaveText(
-    'Wi-Fi failed: wrong password for Neighbours Wi-Fi', { timeout: 12000 })
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Failed: password')
+    'Wi-Fi failed: authentication — check the password', { timeout: 12000 })
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Failed: authentication')
   await expect(join).toBeEnabled()
   await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
 })
@@ -327,7 +327,7 @@ test('Reset during Join cancels countdown and restores saved Wi-Fi state', async
   await page.waitForTimeout(7000)
   const added = consoleLines.slice(beforeReset)
   expect(added.some(line => line.includes('Joining HomeNet') ||
-    line.includes('Connected to HomeNet') || line.includes('wrong password'))).toBe(false)
+    line.includes('Connected to HomeNet') || line.includes('authentication'))).toBe(false)
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
 })
 

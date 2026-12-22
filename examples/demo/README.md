@@ -92,9 +92,11 @@ network.
   current applied SSID/password whether or not they were saved, shows
   `Joining…`, and counts down 5…1 seconds; `loop()` then joins. The page may
   briefly drop when the AP follows the STA channel and reconnects automatically.
-  On success Wi-Fi says Connected and Home IP appears. A wrong password retries
-  three times, 10 seconds apart, then shows `Failed: password` and a warning
-  while the management AP stays reachable. A scan with no results clears the
+  On success Wi-Fi says Connected and Home IP appears. An authentication
+  failure (commonly a wrong password) retries three times, 10 seconds apart,
+  then shows `Failed: authentication` and a
+  `Wi-Fi failed: authentication — check the password` warning while the
+  management AP stays reachable. A scan with no results clears the
   suggestions and reports `No networks found`; a failed scan reports
   `Scan failed` and keeps the previous suggestions. Saving an empty SSID cancels
   active Wi-Fi work, clears the network and suggestions, and returns to Idle;
@@ -148,8 +150,8 @@ is [`docs/release/0.11-hardware.md`](../../docs/release/0.11-hardware.md).
 - [ ] (Wi-Fi) Scan fills SSID suggestions, then shows the 3 s cooldown; Save
       does not join; Join with unsaved credentials counts down and joins; Home
       IP appears; page reconnects without a stale connection error.
-- [ ] (Wi-Fi) Wrong password ends in `Failed: password` plus warning; AP stays
-      reachable. Reset/reboot and an empty-SSID Save cancel scan/join and restore
+- [ ] (Wi-Fi) Authentication failure ends in `Failed: authentication` plus
+      warning; AP stays reachable. Reset/reboot and an empty-SSID Save cancel scan/join and restore
       the buttons and suggestions.
 - [ ] Password shows `********` after apply; serial never shows it; a second
       browser sees only the mask.
@@ -218,7 +220,7 @@ commented header explaining its role.
   dirty (or `always_show_save` is configured) and the form is valid; change a
   field and check browser validation.
 - **STA join fails:** use a 2.4 GHz WPA2 network, retype the password, check
-  `status`/the Wi-Fi row for `Failed: password/not found/timeout`, and try
+  `status`/the Wi-Fi row for `Failed: authentication/not found/timeout`, and try
   `scan`. Three attempts run 10 seconds apart; press Join again or reboot to
   retry. The AP remains available throughout.
 - **LED is dark:** check Output selects the mode you wired, pin 2 (mono) or pin

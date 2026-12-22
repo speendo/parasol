@@ -9,7 +9,7 @@
   var MASK = "********";
   var AP_PASS = "A1B2-C3D4-E5F6-7A8B";
   var HOME_IP = "192.168.1.42";
-  var FAILED_PASSWORD = "Failed: password";
+  var FAILED_AUTH = "Failed: authentication";
   var UPLOAD_DELAY = 200;
   var SCAN_DELAY = 500;
   var SCAN_COOLDOWN = 3000;
@@ -236,7 +236,7 @@
       joinTimers.length = 0;
       var fail = capturedPass === "fail" || FAIL_NAMES[ssid.toLowerCase()] === true;
       if (fail) {
-        wifi = FAILED_PASSWORD;
+        wifi = FAILED_AUTH;
         home_ip = "—";
         rssi = 0;
       } else {
@@ -247,7 +247,7 @@
       syncStatus();
       broadcastStatus();
       broadcastMessage(fail ? "warning" : "info",
-        fail ? "Wi-Fi failed: wrong password for " + ssid
+        fail ? "Wi-Fi failed: authentication — check the password"
              : "Connected to " + ssid);
       joinActive = false;
       refreshButtons();

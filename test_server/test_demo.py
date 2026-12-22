@@ -179,8 +179,8 @@ def test_join_button_joins_and_unknown_password_fails():
         return ctx, sent
 
     ctx, sent = asyncio.run(run("Neighbours Wi-Fi"))
-    assert ctx.status["device.wifi"] == "Failed: password"
-    assert any("wrong password" in text for _, text in sent)
+    assert ctx.status["device.wifi"] == "Failed: authentication"
+    assert ("warning", "Wi-Fi failed: authentication — check the password") in sent
 
     ctx, _ = asyncio.run(run("Home2G"))
     assert ctx.status["device.wifi"] == "Connected"

@@ -20,7 +20,7 @@ test('renders the shared schema, banner, status, and no network requests', async
   await expect(page.locator('#showcase-wifi-hint')).toContainText(
     'Scan lists HomeNet, CafeGuest, and Neighbours Wi-Fi')
   await expect(page.locator('#showcase-wifi-hint')).toContainText(
-    'Neighbours Wi-Fi fails with “wrong password”')
+    'Neighbours Wi-Fi fails authentication (check the password)')
   await expect(page.locator('#showcase-wifi-hint')).toContainText('8–63 characters')
   for (const id of ['device', 'wifi', 'led', 'file', 'owner', 'advanced', 'demo']) {
     await expect(page.locator(`details#${id}`)).toHaveCount(1)

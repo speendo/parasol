@@ -1516,7 +1516,7 @@ static void refresh_wifi_buttons(void) {
 
 /* Local helper registered with Arduino WiFi.onEvent: keep the last disconnect
  * reason from the Wi-Fi event task. The main loop turns it into the user-facing
- * "Failed: password/not found/timeout" text. */
+ * "Failed: authentication/not found/timeout" text. */
 static void on_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
         g_disconnect_reason = info.wifi_sta_disconnected.reason;
@@ -1757,7 +1757,7 @@ static const char *take_wifi_fail(void) {
     }
     if (st == WL_CONNECT_FAILED) {
         g_disconnect_reason = 0;
-        return "password";
+        return "authentication";
     }
     if (r == WIFI_REASON_NO_AP_FOUND) {
         g_disconnect_reason = 0;
@@ -1768,7 +1768,7 @@ static const char *take_wifi_fail(void) {
         r == WIFI_REASON_HANDSHAKE_TIMEOUT ||
         r == WIFI_REASON_MIC_FAILURE || r == WIFI_REASON_ASSOC_FAIL) {
         g_disconnect_reason = 0;
-        return "password";
+        return "authentication";
     }
     if (r == WIFI_REASON_BEACON_TIMEOUT ||
         r == WIFI_REASON_CONNECTION_FAIL || r == WIFI_REASON_TIMEOUT) {
@@ -1837,7 +1837,11 @@ static void wifi_loop(void) {
                 char status[32], msg[64];
                 snprintf(status, sizeof status, "Failed: %s", fail);
                 wifi_status(WIFI_FAILED, status, "—");
-                snprintf(msg, sizeof msg, "Wi-Fi failed: %s", fail);
+                if (!strcmp(fail, "authentication"))
+                    snprintf(msg, sizeof msg,
+                             "Wi-Fi failed: authentication — check the password");
+                else
+                    snprintf(msg, sizeof msg, "Wi-Fi failed: %s", fail);
                 prsl_message(PRSL_MSG_WARNING, msg);
                 log_line(LOG_WARN, "%s", msg);
                 g_join_pass[0] = '\0';
