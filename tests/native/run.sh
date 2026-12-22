@@ -70,6 +70,6 @@ g++ -std=gnu++17 -DHOST_TEST -I"$ROOT/tests/native/stub" -I"$ROOT/include" -I"$R
 rm -f "$ROOT/tests/native/check_store_api.cpp"
 echo "== C++ store-API check: OK =="
 
-g++ -std=gnu++17 -Wall -Wextra -I"$ROOT/examples/demo/src" \
+g++ -std=gnu++17 -Wall -Wextra -I"$ROOT/examples/common" \
   "$ROOT/tests/native/test_demo_scan_options.cpp" -o /tmp/prsl_demo_scan_options
 echo "== demo_scan_options =="; /tmp/prsl_demo_scan_options
