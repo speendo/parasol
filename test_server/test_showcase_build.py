@@ -38,7 +38,9 @@ def test_build_showcase_writes_rendered_site(tmp_path):
     assert "Nothing leaves your browser." in html
     assert "https://github.com/speendo/parasol" in html
     assert 'id="showcase-wifi-hint"' in html
-    assert "containing 5g (case-insensitive) fails" in html
+    assert "Scan lists HomeNet, CafeGuest, and Neighbours Wi-Fi" in html
+    assert "Neighbours Wi-Fi fails with “wrong password”" in html
+    assert "password of fail fails for any SSID" in html
     assert 'href="favicon.ico"' in html
     assert 'src="logo.png"' in html
     parser = _AssetUrlParser()

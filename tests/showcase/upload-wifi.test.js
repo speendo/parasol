@@ -98,67 +98,99 @@ test('cancelling an upload logs Upload ABORT once and leaves the note untouched'
   await expect(page.locator('#file\\.notes-current')).toHaveText(originalLabel)
 })
 
-test('Wi-Fi 5g fails, normal network joins, and empty SSID clears', async ({ page }) => {
-  test.setTimeout(30000)
-  const consoleLines = []
-  page.on('console', msg => consoleLines.push(msg.text()))
+async function openWifi(page) {
   await page.goto('/')
   await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
   await page.locator('#wifi summary').click()
+}
 
-  const ssid = page.locator('[name="wifi.ssid"]')
-  const password = page.locator('[name="wifi.password"]')
-  const save = page.locator('#btn-save-apply')
-  const status = page.locator('#status-text')
+async function observeDatalist(page) {
+  await page.evaluate(() => {
+    window.__datalistRemoved = false
+    window.__datalistAdded = false
+    var dl = document.getElementById('wifi.ssid-suggestions')
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        if (records[i].removedNodes.length) window.__datalistRemoved = true
+        if (records[i].addedNodes.length) window.__datalistAdded = true
+      }
+    }).observe(dl, { childList: true })
+  })
+}
 
-  async function setSsid(value) {
-    await ssid.fill(value)
-    await ssid.blur()
-    await expect(save).toBeVisible()
-  }
-  async function setPassword(value) {
-    await password.fill(value)
-    await password.blur()
-    await expect(password).toHaveValue('********')
-    await expect(save).toBeVisible()
-  }
+function datalistRefreshed(page) {
+  return page.evaluate(() => window.__datalistRemoved && window.__datalistAdded)
+}
 
-  await setSsid('Home5G')
-  await setPassword('wifi-pass-1')
-  await save.click()
-  await expect(status).toContainText('Wi-Fi failed: Home5G not found', { timeout: 10000 })
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Failed: not found')
-  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('—')
-  expect(consoleLines.some(line => line.includes('Joining Home5G in 5 s'))).toBe(true)
-
-  await setSsid('HomeNet')
-  await expect(password).toHaveValue('********')
-  await save.click()
-  await expect(status).toContainText('Connected to HomeNet', { timeout: 10000 })
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
-  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
-  expect(consoleLines.some(line => line.includes('Joining HomeNet in 5 s'))).toBe(true)
-  expect(consoleLines.some(line => line.includes('Joining HomeNet in 1 s'))).toBe(true)
-
-  await setSsid('')
-  await save.click()
-  await expect(status).toContainText('Wi-Fi cleared')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
-  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('—')
-  // Clearing the password arrives as a server change; applying it clears the input.
-  await expect(page.locator('#server-dialog')).toBeVisible()
-  await page.locator('#server-apply').click()
-  await expect(password).toHaveValue('')
+test('Wi-Fi controls render in schema order with the expected help', async ({ page }) => {
+  await openWifi(page)
+  const order = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#wifi input, #wifi button'))
+      .map(el => el.name || el.id))
+  expect(order).toEqual([
+    'wifi.ssid', 'action-wifi.scan', 'wifi.password',
+    'action-wifi.join', 'wifi.auto_join',
+  ])
+  const scan = page.locator('[id="action-wifi.scan"]')
+  const join = page.locator('[id="action-wifi.join"]')
+  await expect(scan).toBeVisible()
+  await expect(join).toBeVisible()
+  await expect(page.locator('[id="action-wifi.scan-helper"]')).toHaveText(
+    'Find nearby 2.4 GHz networks')
+  await expect(page.locator('[id="action-wifi.join-helper"]')).toHaveText(
+    'Connect using the SSID and password above')
+  await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('')
+  await expect(page.locator('[name="wifi.password"]')).toHaveValue('')
 })
 
-test('Reset cancels a pending countdown and restores the saved Wi-Fi state', async ({ page }) => {
-  test.setTimeout(25000)
+test('Scan refreshes SSID options, repeats identically, and counts down cooldown', async ({ page }) => {
+  test.setTimeout(30000)
+  await openWifi(page)
+  const scan = page.locator('[id="action-wifi.scan"]')
+  const join = page.locator('[id="action-wifi.join"]')
+  const scanHelp = page.locator('[id="action-wifi.scan-helper"]')
+  const options = page.locator('[id="wifi.ssid-suggestions"] option')
+  const status = page.locator('#status-text')
+
+  await page.evaluate(() => {
+    window.__scanHelps = []
+    var el = document.getElementById('action-wifi.scan-helper')
+    new MutationObserver(function () {
+      window.__scanHelps.push(el.textContent)
+    }).observe(el, { childList: true, characterData: true, subtree: true })
+  })
+
+  await scan.click()
+  await expect(scan).toBeDisabled()
+  await expect(join).toBeDisabled()
+  await expect(options).toHaveCount(3)
+  await expect(options.first()).toHaveAttribute('value', 'HomeNet')
+  await expect(options.first()).toHaveText('HomeNet (-48 dBm)')
+  await expect(status).toHaveText('Found 3 networks')
+  await expect(scanHelp).toHaveText(/Try again in [123] s/)
+  await expect(scan).toBeEnabled({ timeout: 5000 })
+  await expect(join).toBeEnabled()
+  await expect(scanHelp).toHaveText('Find nearby 2.4 GHz networks')
+  const helps = await page.evaluate(() => window.__scanHelps)
+  expect(helps).toContain('Scanning…')
+  expect(helps).toContain('Try again in 3 s')
+  expect(helps).toContain('Try again in 2 s')
+  expect(helps).toContain('Try again in 1 s')
+
+  await observeDatalist(page)
+  await scan.click()
+  await expect(scan).toBeDisabled()
+  await expect(join).toBeDisabled()
+  await expect.poll(() => datalistRefreshed(page)).toBe(true)
+  await expect(status).toHaveText('Found 3 networks')
+  await expect(options).toHaveCount(3)
+})
+
+test('Save persists only and does not start a join', async ({ page }) => {
+  test.setTimeout(15000)
   const consoleLines = []
   page.on('console', msg => consoleLines.push(msg.text()))
-  await page.goto('/')
-  await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
-  await page.locator('#wifi summary').click()
-
+  await openWifi(page)
   const ssid = page.locator('[name="wifi.ssid"]')
   const password = page.locator('[name="wifi.password"]')
   const save = page.locator('#btn-save-apply')
@@ -166,56 +198,177 @@ test('Reset cancels a pending countdown and restores the saved Wi-Fi state', asy
 
   await ssid.fill('HomeNet')
   await ssid.blur()
-  await password.fill('wifi-pass-2')
+  await password.fill('wifi-pass-1')
+  await password.blur()
+  await expect(password).toHaveValue('********')
+  await save.click()
+  await expect(status).toHaveText('Saved 18 settings')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(save).toBeHidden()
+  expect(consoleLines.some(line => line.includes('Joining'))).toBe(false)
+})
+
+test('Join uses unsaved SSID and password, keeps dirty, and Reset restores saved values', async ({ page }) => {
+  test.setTimeout(20000)
+  await openWifi(page)
+  const ssid = page.locator('[name="wifi.ssid"]')
+  const password = page.locator('[name="wifi.password"]')
+  const scan = page.locator('[id="action-wifi.scan"]')
+  const join = page.locator('[id="action-wifi.join"]')
+  const save = page.locator('#btn-save-apply')
+  const status = page.locator('#status-text')
+
+  await ssid.fill('HomeNet')
+  await ssid.blur()
+  await password.fill('homepass')
   await password.blur()
   await expect(password).toHaveValue('********')
   await expect(save).toBeVisible()
-  await save.click()
-  await expect(status).toHaveText('Connected to HomeNet', { timeout: 10000 })
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await join.click()
+  await expect(join).toBeDisabled()
+  await expect(scan).toBeDisabled()
+  await expect(page.locator('[id="action-wifi.join-helper"]')).toHaveText('Joining…')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Joining')
+  await expect(status).toHaveText('Connected to HomeNet', { timeout: 12000 })
+  await expect(join).toBeEnabled()
+  await expect(scan).toBeEnabled()
   await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
-
-  await ssid.fill('OtherNet')
-  await ssid.blur()
   await expect(save).toBeVisible()
-  await save.click()
-  await expect(status).toContainText('Joining OtherNet in 5 s')
-  await expect.poll(() => consoleLines.some(line => line.includes('Joining OtherNet in 5 s'))).toBe(true)
-  await expect(page.locator('#btn-reset')).toBeHidden()
-
-  // An unsaved local edit makes Save/Reset visible through the normal dirty path.
-  await page.locator('#owner summary').click()
-  await page.locator('[name="owner.email"]').fill('unsaved@example.com')
-  await page.locator('[name="owner.email"]').blur()
-  await expect(save).toBeVisible()
-  await expect(page.locator('#btn-reset')).toBeVisible()
-  const beforeReset = consoleLines.length
 
   await page.locator('#btn-reset').click()
   await expect(status).toHaveText('Changes discarded — Reset is not a factory reset')
-  await expect(page.locator('[name="owner.email"]')).toHaveValue('')
+  await expect(ssid).toHaveValue('')
+  await expect(save).toBeHidden()
+})
+
+test('Join fails for Neighbours Wi-Fi with the preview wrong-password message', async ({ page }) => {
+  test.setTimeout(20000)
+  await openWifi(page)
+  const ssid = page.locator('[name="wifi.ssid"]')
+  const password = page.locator('[name="wifi.password"]')
+  const join = page.locator('[id="action-wifi.join"]')
+  const status = page.locator('#status-text')
+
+  await ssid.fill('Neighbours Wi-Fi')
+  await ssid.blur()
+  await password.fill('wrongpass')
+  await password.blur()
+  await join.click()
+  await expect(status).toHaveText(
+    'Wi-Fi failed: wrong password for Neighbours Wi-Fi', { timeout: 12000 })
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Failed: not found')
+  await expect(join).toBeEnabled()
+  await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
+})
+
+test('A direct /api/button call is rejected while a scan is active', async ({ page }) => {
+  await openWifi(page)
+  await page.locator('[id="action-wifi.scan"]').click()
+  await expect(page.locator('[id="action-wifi.join"]')).toBeDisabled()
+  const res = await page.evaluate(async () => {
+    const r = await fetch('/api/button', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group: 'wifi', key: 'join' }),
+    })
+    return { status: r.status, text: await r.text() }
+  })
+  expect(res).toEqual({ status: 409, text: 'Button unavailable' })
+})
+
+test('Reset during Scan cancels it, clears options, and restores buttons', async ({ page }) => {
+  test.setTimeout(15000)
+  const consoleLines = []
+  page.on('console', msg => consoleLines.push(msg.text()))
+  await openWifi(page)
+  await page.locator('#owner summary').click()
+  await page.locator('[name="owner.email"]').fill('dirty@example.com')
+  await page.locator('[name="owner.email"]').blur()
+  await expect(page.locator('#btn-save-apply')).toBeVisible()
+  await page.locator('[id="action-wifi.scan"]').click()
+  await expect(page.locator('[id="action-wifi.scan"]')).toBeDisabled()
+  const beforeReset = consoleLines.length
+  await page.locator('#btn-reset').click()
+  await expect(page.locator('#status-text')).toHaveText(
+    'Changes discarded — Reset is not a factory reset')
+  await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
+  await expect(page.locator('[id="action-wifi.join"]')).toBeEnabled()
+  await expect(page.locator('[id="action-wifi.scan-helper"]')).toHaveText(
+    'Find nearby 2.4 GHz networks')
+  await expect(page.locator('[id="wifi.ssid-suggestions"] option')).toHaveCount(0)
+  await page.waitForTimeout(1200)
+  const added = consoleLines.slice(beforeReset)
+  expect(added.some(line => line.includes('Found 3 networks'))).toBe(false)
+})
+
+test('Reset during Join cancels countdown and restores saved Wi-Fi state', async ({ page }) => {
+  test.setTimeout(20000)
+  const consoleLines = []
+  page.on('console', msg => consoleLines.push(msg.text()))
+  await openWifi(page)
+  const ssid = page.locator('[name="wifi.ssid"]')
+  const password = page.locator('[name="wifi.password"]')
+  const join = page.locator('[id="action-wifi.join"]')
+
+  await ssid.fill('HomeNet')
+  await ssid.blur()
+  await password.fill('wifi-pass-2')
+  await password.blur()
+  await join.click()
+  await expect(page.locator('#status-text')).toContainText('Joining HomeNet in 5 s')
+  const beforeReset = consoleLines.length
+  await page.locator('#btn-reset').click()
+  await expect(page.locator('#status-text')).toHaveText(
+    'Changes discarded — Reset is not a factory reset')
+  await expect(join).toBeEnabled()
+  await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
   await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
-
-  await page.waitForTimeout(1500)
+  await page.waitForTimeout(7000)
   const added = consoleLines.slice(beforeReset)
-  expect(added.some(line => line.includes('Joining OtherNet in'))).toBe(false)
+  expect(added.some(line => line.includes('Joining HomeNet') ||
+    line.includes('Connected to HomeNet') || line.includes('wrong password'))).toBe(false)
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+})
+
+test('Reboot during Join cancels it and reconnects with restored buttons and status', async ({ page }) => {
+  test.setTimeout(25000)
+  await openWifi(page)
+  await page.locator('[name="wifi.ssid"]').fill('HomeNet')
+  await page.locator('[name="wifi.ssid"]').blur()
+  await page.locator('[name="wifi.password"]').fill('wifi-pass-3')
+  await page.locator('[name="wifi.password"]').blur()
+  await page.locator('[id="action-wifi.join"]').click()
+  await expect(page.locator('[id="action-wifi.join"]')).toBeDisabled()
+  await page.locator('#nav-actions summary').click()
+  await page.locator('#nav-reboot').click()
+  await page.locator('#reboot-confirm').click()
+  await expect(page.locator('#status-text')).toHaveText('Rebooting...')
+  await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true', { timeout: 15000 })
+  await expect(page.locator('[id="action-wifi.join"]')).toBeEnabled()
+  await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
+  await expect(page.locator('[id="action-wifi.join-helper"]')).toHaveText(
+    'Connect using the SSID and password above')
+  await expect(page.locator('[id="action-wifi.scan-helper"]')).toHaveText(
+    'Find nearby 2.4 GHz networks')
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
   await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
 })
 
-test('Save during a Wi-Fi countdown does not snapshot transient Joining state', async ({ page }) => {
+test('Save during an active Join does not snapshot transient Joining state', async ({ page }) => {
   test.setTimeout(25000)
-  await page.goto('/')
-  await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
-  await page.locator('#wifi summary').click()
+  await openWifi(page)
   const ssid = page.locator('[name="wifi.ssid"]')
+  const password = page.locator('[name="wifi.password"]')
+  const join = page.locator('[id="action-wifi.join"]')
   const save = page.locator('#btn-save-apply')
   const status = page.locator('#status-text')
 
   await ssid.fill('OtherNet')
   await ssid.blur()
-  await save.click()
+  await password.fill('wifi-pass-4')
+  await password.blur()
+  await join.click()
   await expect(status).toContainText('Joining OtherNet in 5 s')
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Joining')
 
@@ -237,9 +390,7 @@ test('Save during a Wi-Fi countdown does not snapshot transient Joining state', 
 test('password is masked after apply and never appears in console output', async ({ page }) => {
   const consoleLines = []
   page.on('console', msg => consoleLines.push(msg.text()))
-  await page.goto('/')
-  await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
-  await page.locator('#wifi summary').click()
+  await openWifi(page)
   await page.locator('[name="wifi.password"]').fill('secretpass')
   await page.locator('[name="wifi.password"]').blur()
   await expect(page.locator('[name="wifi.password"]')).toHaveValue('********')

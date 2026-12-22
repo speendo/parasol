@@ -20,9 +20,10 @@ BANNER = (
     "Nothing leaves your browser. Open DevTools → Console for simulated "
     "serial output. "
     '<a href="https://github.com/speendo/parasol">Get the code →</a>'
-    '<br><span id="showcase-wifi-hint">Wi-Fi demo: any non-empty SSID containing '
-    "5g (case-insensitive) fails with “not found”; any other SSID connects after "
-    "the countdown. A password of 8–63 characters is required.</span></aside>"
+    '<br><span id="showcase-wifi-hint">Wi-Fi demo: Scan lists HomeNet, CafeGuest, '
+    "and Neighbours Wi-Fi. Join connects to HomeNet or CafeGuest; Neighbours Wi-Fi "
+    "fails with “wrong password”, and a password of fail fails for any SSID. "
+    "Passwords must be 8–63 characters.</span></aside>"
 )
 
 

@@ -11,6 +11,15 @@
   var HOME_IP = "192.168.1.42";
   var NOT_FOUND = "Failed: not found";
   var UPLOAD_DELAY = 200;
+  var SCAN_DELAY = 500;
+  var SCAN_COOLDOWN = 3000;
+  var JOIN_RESULT_DELAY = 6500;
+  var SCAN_NAMES = [
+    ["HomeNet", "HomeNet (-48 dBm)"],
+    ["CafeGuest", "CafeGuest (-67 dBm)"],
+    ["Neighbours Wi-Fi", "Neighbours Wi-Fi (-80 dBm)"],
+  ];
+  var FAIL_NAMES = {"neighbours wi-fi": true};
 
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
@@ -23,7 +32,8 @@
       for (var k in grp) {
         if (k === "label") continue;
         var def = grp[k];
-        if (!def || !def[2] || def[2].value === undefined) continue;
+        if (!def || def[0] === "button" || !def[2] ||
+            def[2].value === undefined) continue;
         store[g + "." + k] = def[2].value;
       }
     }
@@ -55,15 +65,90 @@
   var demoTimer = null;
   var joinTimers = [];
   var joinToken = 0;
+  var joinActive = false;
+  var scanTimers = [];
+  var scanToken = 0;
+  var scanActive = false;
+  var scanMode = "idle";
+  var scanCooldownSecs = 0;
+  var buttonDefaults = {};
+  var buttonState = {};
+  var initialOptions = [];
+  var ssidOptions = [];
+
+  (function initRuntimeControls() {
+    var settings = SCHEMA.settings || {};
+    for (var g in settings) {
+      var grp = settings[g];
+      if (!grp || typeof grp !== "object") continue;
+      for (var k in grp) {
+        if (k === "label") continue;
+        var def = grp[k];
+        if (Array.isArray(def) && def[0] === "button") {
+          var id = g + "." + k;
+          buttonDefaults[id] = clone(def);
+          buttonState[id] = clone(def);
+        }
+      }
+    }
+    var wifiGrp = settings.wifi;
+    if (wifiGrp && wifiGrp.ssid && wifiGrp.ssid[2] &&
+        Array.isArray(wifiGrp.ssid[2].options)) {
+      initialOptions = clone(wifiGrp.ssid[2].options);
+    }
+    ssidOptions = clone(initialOptions);
+  })();
 
   function clearDemoTimer() {
     if (demoTimer) { clearTimeout(demoTimer); demoTimer = null; }
   }
 
-  function cancelJoins() {
+  function clearTimers(list) {
+    for (var i = 0; i < list.length; i++) clearTimeout(list[i]);
+    list.length = 0;
+  }
+
+  function resetButtons() {
+    for (var id in buttonDefaults) buttonState[id] = clone(buttonDefaults[id]);
+  }
+
+  function setButton(id, enabled, help) {
+    var def = buttonState[id];
+    if (!def) return;
+    if (!def[2]) def[2] = {};
+    def[2].enabled = enabled;
+    if (help !== undefined) def[2].help = help;
+  }
+
+  function refreshButtons() {
+    var scanning = scanActive;
+    var joining = joinActive;
+    var scanKey = "wifi.scan";
+    var joinKey = "wifi.join";
+    var scanHelp = buttonDefaults[scanKey] && buttonDefaults[scanKey][2]
+      ? buttonDefaults[scanKey][2].help : "";
+    var joinHelp = buttonDefaults[joinKey] && buttonDefaults[joinKey][2]
+      ? buttonDefaults[joinKey][2].help : "";
+    if (scanning) {
+      scanHelp = scanMode === "cooldown"
+        ? "Try again in " + scanCooldownSecs + " s" : "Scanning…";
+    }
+    if (joining) joinHelp = "Joining…";
+    setButton(scanKey, !joining && !scanning, scanHelp);
+    setButton(joinKey, !joining && !scanning, joinHelp);
+  }
+
+  function cancelTasks() {
     joinToken++;
-    for (var i = 0; i < joinTimers.length; i++) clearTimeout(joinTimers[i]);
-    joinTimers = [];
+    scanToken++;
+    clearTimers(joinTimers);
+    clearTimers(scanTimers);
+    joinActive = false;
+    scanActive = false;
+    scanMode = "idle";
+    scanCooldownSecs = 0;
+    resetButtons();
+    ssidOptions = clone(initialOptions);
   }
 
   function recomputeDirty() {
@@ -74,9 +159,63 @@
     return false;
   }
 
-  function scheduleJoin(ssid) {
-    cancelJoins();
-    var token = joinToken;
+  function startScan() {
+    if (scanActive || joinActive) return false;
+    scanActive = true;
+    scanMode = "scanning";
+    scanCooldownSecs = 0;
+    refreshButtons();
+    broadcastSettings();
+    var token = ++scanToken;
+    scanTimers.push(setTimeout(function () {
+      if (token !== scanToken) return;
+      ssidOptions = clone(SCAN_NAMES);
+      broadcast({
+        type: "options", group: "wifi", key: "ssid",
+        options: clone(ssidOptions),
+      });
+      broadcastMessage("info", "Found " + ssidOptions.length + " networks");
+      scanMode = "cooldown";
+      scanCooldownSecs = 3;
+      refreshButtons();
+      broadcastSettings();
+      [2, 1].forEach(function (sec) {
+        scanTimers.push(setTimeout(function () {
+          if (token !== scanToken) return;
+          scanCooldownSecs = sec;
+          refreshButtons();
+          broadcastSettings();
+        }, (3 - sec) * 1000));
+      });
+      scanTimers.push(setTimeout(function () {
+        if (token !== scanToken) return;
+        scanTimers.length = 0;
+        scanActive = false;
+        scanMode = "idle";
+        scanCooldownSecs = 0;
+        refreshButtons();
+        broadcastSettings();
+      }, SCAN_COOLDOWN));
+    }, SCAN_DELAY));
+    return true;
+  }
+
+  function startJoin() {
+    if (scanActive || joinActive) return false;
+    var ssid = applied["wifi.ssid"];
+    if (!ssid) {
+      broadcastMessage("warning", "Enter a Wi-Fi network");
+      return false;
+    }
+    if (!password) {
+      broadcastMessage("warning", "Enter a Wi-Fi password");
+      return false;
+    }
+    joinActive = true;
+    refreshButtons();
+    broadcastSettings();
+    var token = ++joinToken;
+    var capturedPass = password;
     wifi = "Joining";
     home_ip = "—";
     rssi = 0;
@@ -94,27 +233,28 @@
     }
     joinTimers.push(setTimeout(function () {
       if (token !== joinToken) return;
-      joinTimers = [];
-      if (ssid.toLowerCase().indexOf("5g") >= 0) {
+      joinTimers.length = 0;
+      var fail = capturedPass === "fail" || FAIL_NAMES[ssid.toLowerCase()] === true;
+      if (fail) {
         wifi = NOT_FOUND;
         home_ip = "—";
         rssi = 0;
-        syncStatus();
-        broadcastStatus();
-        dirty = recomputeDirty();
-        broadcastSettings();
-        broadcastMessage("warning", "Wi-Fi failed: " + ssid + " not found");
       } else {
         wifi = "Connected";
         home_ip = HOME_IP;
         rssi = -55;
-        syncStatus();
-        broadcastStatus();
-        dirty = recomputeDirty();
-        broadcastSettings();
-        broadcastMessage("info", "Connected to " + ssid);
       }
-    }, 6500));
+      syncStatus();
+      broadcastStatus();
+      broadcastMessage(fail ? "warning" : "info",
+        fail ? "Wi-Fi failed: wrong password for " + ssid
+             : "Connected to " + ssid);
+      joinActive = false;
+      refreshButtons();
+      dirty = recomputeDirty();
+      broadcastSettings();
+    }, JOIN_RESULT_DELAY));
+    return true;
   }
 
   function restoreSaved() {
@@ -135,8 +275,15 @@
       for (var k in grp) {
         if (k === "label") continue;
         var key = g + "." + k;
+        if (grp[k] && grp[k][0] === "button") {
+          if (buttonState[key]) grp[k] = clone(buttonState[key]);
+          continue;
+        }
         if (Object.prototype.hasOwnProperty.call(applied, key) && grp[k] && grp[k][2]) {
           grp[k][2].value = applied[key];
+        }
+        if (g === "wifi" && k === "ssid" && grp[k] && grp[k][2]) {
+          grp[k][2].options = clone(ssidOptions);
         }
       }
     }
@@ -208,7 +355,8 @@
       for (var k in grp) {
         if (k === "label") continue;
         var def = grp[k];
-        if (!Array.isArray(def) || !def[0] || def[0] === "file") continue;
+        if (!Array.isArray(def) || !def[0] ||
+            def[0] === "file" || def[0] === "button") continue;
         n++;
       }
     }
@@ -280,6 +428,7 @@
         if (!Array.isArray(arr) || arr.length < 3) continue;
         var def = sg[k];
         if (!Array.isArray(def) || def.length < 3) continue;
+        if (def[0] === "button") continue;
         var opts = arr[2] && typeof arr[2] === "object" ? arr[2] : {};
         entries.push({key: g + "." + k, type: def[0], value: opts.value});
       }
@@ -291,7 +440,7 @@
     var rejected = false;
     for (var i = 0; i < entries.length; i++) {
       var en = entries[i];
-      if (!rejected && en.type !== "file") {
+      if (!rejected && en.type !== "file" && en.type !== "button") {
         var res = applyField(en.key, en.value);
         if (res.message) messages.push(res.message);
         if (res.rejected) {
@@ -685,7 +834,7 @@
         if (!Array.isArray(arr) || arr.length < 3) continue;
         var def = sg[k];
         if (!Array.isArray(def) || def.length < 3) continue;
-        if (def[0] === "file") continue;
+        if (def[0] === "file" || def[0] === "button") continue;
         var key = g + "." + k;
         var opts2 = arr[2] && typeof arr[2] === "object" ? arr[2] : {};
         var res = applyField(key, opts2.value);
@@ -703,12 +852,10 @@
 
     var ssid = applied["wifi.ssid"];
     var clearWifi = ssid === "";
-    var ssidChanged = ssid !== saved["wifi.ssid"];
-    var passwordChanged = password !== savedPassword;
     var wasChange = applied["demo.change"] === true;
     if (wasChange) applied["demo.change"] = false;
     if (clearWifi) {
-      cancelJoins();
+      cancelTasks();
       password = "";
       applied["wifi.password"] = "";
       wifi = "Idle";
@@ -734,8 +881,8 @@
     var manifest = applied["advanced.manifest_url"] || "";
 
     var count = nonFileCount();
-    broadcastMessage("info", "Saved " + count + " settings");
     if (clearWifi) broadcastMessage("info", "Wi-Fi cleared");
+    broadcastMessage("info", "Saved " + count + " settings");
     var level = applied["demo.level"];
     var text = applied["demo.text"];
     if ((level === "info" || level === "warning" || level === "error") && text) {
@@ -752,13 +899,6 @@
         broadcastSettings();
       }, 250);
     }
-    if (!clearWifi && password === "") {
-      broadcastMessage("warning", "Enter a Wi-Fi password");
-    }
-    if (!clearWifi && password !== "" && (ssidChanged || passwordChanged)) {
-      scheduleJoin(ssid);
-    }
-
     broadcastSettings();
 
     serial("Saved " + count + " settings | email=" + email +
@@ -773,7 +913,7 @@
   function handleReset() {
     if (uploading) return response(409, "Upload in progress");
     clearDemoTimer();
-    cancelJoins();
+    cancelTasks();
     restoreSaved();
     broadcastSettings();
     broadcastStatus();
@@ -785,7 +925,7 @@
   function handleReboot() {
     if (uploading) return response(409, "Upload in progress");
     clearDemoTimer();
-    cancelJoins();
+    cancelTasks();
     var list = sockets.slice();
     for (var i = 0; i < list.length; i++) list[i].close();
     serial("Rebooting…");
@@ -793,7 +933,34 @@
     return okResponse();
   }
 
+  function handleButton(opts) {
+    var body;
+    try { body = JSON.parse(opts && opts.body); } catch (e) {
+      return response(400, "Invalid request");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return response(400, "Invalid request");
+    }
+    var group = body.group;
+    var key = body.key;
+    if (typeof group !== "string" || typeof key !== "string") {
+      return response(400, "Invalid request");
+    }
+    var id = group + "." + key;
+    var def = buttonState[id];
+    if (!def || def[0] !== "button") return response(404, "Unknown button");
+    if (def[2] && def[2].enabled === false) {
+      return response(409, "Button unavailable");
+    }
+    if (scanActive || joinActive) return response(409, "Button busy");
+    if (group === "wifi" && key === "scan") startScan();
+    else if (group === "wifi" && key === "join") startJoin();
+    else return response(404, "Unknown button");
+    return okResponse();
+  }
+
   function routeFetch(method, url, opts) {
+    if (method === "POST" && url === "/api/button") return handleButton(opts);
     if (method === "POST" && url === "/api/settings/save") return handleSave(opts);
     if (method === "POST" && url === "/api/settings/reset") return handleReset();
     if (method === "POST" && url === "/api/system/reboot") return handleReboot();

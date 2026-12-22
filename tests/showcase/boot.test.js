@@ -17,7 +17,10 @@ test('renders the shared schema, banner, status, and no network requests', async
   await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
   await expect(page.locator('#showcase-banner')).toContainText('Simulated device')
   await expect(page.locator('#showcase-banner a')).toHaveAttribute('href', 'https://github.com/speendo/parasol')
-  await expect(page.locator('#showcase-wifi-hint')).toContainText('containing 5g')
+  await expect(page.locator('#showcase-wifi-hint')).toContainText(
+    'Scan lists HomeNet, CafeGuest, and Neighbours Wi-Fi')
+  await expect(page.locator('#showcase-wifi-hint')).toContainText(
+    'Neighbours Wi-Fi fails with “wrong password”')
   await expect(page.locator('#showcase-wifi-hint')).toContainText('8–63 characters')
   for (const id of ['device', 'wifi', 'led', 'file', 'owner', 'advanced', 'demo']) {
     await expect(page.locator(`details#${id}`)).toHaveCount(1)
@@ -40,6 +43,10 @@ test('renders every field from the shared schema', async ({ page }) => {
     for (const [groupId, group] of Object.entries(groups)) {
       for (const [key, def] of Object.entries(group)) {
         if (key === 'label') continue
+        if (def[0] === 'button') {
+          await expect(page.locator(`[id="action-${groupId}.${key}"]`)).toHaveCount(1)
+          continue
+        }
         const selector = `[name="${prefix}${groupId}.${key}"]`
         const count = def[0] === 'radio' ? def[2].options.length : 1
         await expect(page.locator(selector)).toHaveCount(count)
