@@ -135,6 +135,7 @@ def test_apply_masks_password():
 
 def test_status_rssi_drifts():
     demo, ctx, _ = seeded()
+    demo.wifi = "Connected"
     values = {demo.status()["rssi"] for _ in range(4)}
     assert len(values) > 1
     assert all(-58 <= v <= -52 for v in values)
@@ -169,7 +170,7 @@ def test_join_button_joins_and_unknown_password_fails():
         if ssid:
             body["wifi"]["password"] = ["password", "Password", {"value": "homepass"}]
         await demo.save(body, ctx)
-        assert ctx.status["device.wifi"] == ("Idle" if ssid == "" else "Connected")
+        assert ctx.status["device.wifi"] == "Idle"
         assert await demo.press("wifi", "join", ctx) == "ok"
         if ssid:
             assert SETTINGS["wifi"]["join"][2]["enabled"] is False
@@ -178,7 +179,7 @@ def test_join_button_joins_and_unknown_password_fails():
         return ctx, sent
 
     ctx, sent = asyncio.run(run("Neighbours Wi-Fi"))
-    assert ctx.status["device.wifi"] == "Failed: not found"
+    assert ctx.status["device.wifi"] == "Failed: password"
     assert any("wrong password" in text for _, text in sent)
 
     ctx, _ = asyncio.run(run("Home2G"))
@@ -307,6 +308,55 @@ def test_completed_scan_and_join_tasks_clear_references():
     asyncio.run(run())
 
 
+def test_cancel_during_scan_start_broadcast_does_not_resurrect_task():
+    async def run():
+        demo, ctx, sent = seeded()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_broadcast():
+            entered.set()
+            await release.wait()
+
+        ctx.broadcast = slow_broadcast
+        press = asyncio.create_task(demo.press("wifi", "scan", ctx))
+        await entered.wait()
+        await demo.reset(ctx)
+        release.set()
+        await press
+        await asyncio.sleep(0)
+        assert demo._scan_task is None
+        assert demo._scanning is False
+        assert SETTINGS["wifi"]["ssid"][2]["options"] == []
+        assert not any("Found" in text for _, text in sent)
+    asyncio.run(run())
+
+
+def test_cancel_during_join_start_broadcast_does_not_resurrect_task():
+    async def run():
+        demo, ctx, sent = seeded()
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_broadcast():
+            entered.set()
+            await release.wait()
+
+        ctx.broadcast = slow_broadcast
+        press = asyncio.create_task(demo.press("wifi", "join", ctx))
+        await entered.wait()
+        await demo.reset(ctx)
+        release.set()
+        await press
+        await asyncio.sleep(0)
+        assert demo._join_task is None
+        assert demo.wifi == "Idle"
+        assert not any("Connected to" in text for _, text in sent)
+    asyncio.run(run())
+
+
 def test_reset_cancels_scan_and_restores_controls(monkeypatch):
     monkeypatch.setattr(demo_profile, "SCAN_DELAY", 5.0)
 
@@ -410,8 +460,8 @@ def test_save_during_join_does_not_snapshot_joining_for_reset(monkeypatch):
         assert demo.saved_wifi[0] != "Joining"
         await demo.reset(ctx)
         assert demo._join_task is None
-        assert ctx.status["device.wifi"] == "Connected"
-        assert ctx.status["device.home_ip"] == demo_profile.HOME_IP
+        assert ctx.status["device.wifi"] == "Idle"
+        assert ctx.status["device.home_ip"] == "—"
 
     asyncio.run(run())
 
@@ -452,7 +502,7 @@ def test_reboot_cancels_scan_and_join_and_restores_controls(monkeypatch):
             demo_profile.BUTTON_DEFAULTS["wifi.scan"]
         assert SETTINGS["wifi"]["join"][2] == \
             demo_profile.BUTTON_DEFAULTS["wifi.join"]
-        assert ctx.status["device.wifi"] == "Connected"
+        assert ctx.status["device.wifi"] == "Idle"
 
     asyncio.run(run_scan())
     asyncio.run(run_join())
@@ -476,7 +526,7 @@ def test_reset_cancels_join_and_restores_controls(monkeypatch):
         assert SETTINGS["wifi"]["scan"][2] == demo_profile.BUTTON_DEFAULTS["wifi.scan"]
         assert SETTINGS["wifi"]["join"][2] == demo_profile.BUTTON_DEFAULTS["wifi.join"]
         assert SETTINGS["wifi"]["ssid"][2]["options"] == []
-        assert ctx.status["device.wifi"] == "Connected"
+        assert ctx.status["device.wifi"] == "Idle"
         assert any("Changes discarded" in text for _, text in sent)
     asyncio.run(run())
 
@@ -525,13 +575,13 @@ def test_save_snapshots_before_join_when_message_awaits():
             "ssid": ["text", "SSID", {"value": "HomeNet2"}],
             "password": ["password", "Password", {"value": "homepass"}],
         }}, ctx)
-        assert demo.saved_wifi == ("Connected", demo_profile.HOME_IP, -55)
+        assert demo.saved_wifi == ("Idle", "—", 0)
         assert demo.saved["wifi.ssid"] == "HomeNet2"
         assert await demo.press("wifi", "join", ctx) == "ok"
         await demo.wait_idle()
         assert demo.wifi == "Connected"
         await demo.reset(ctx)
-        assert ctx.status["device.wifi"] == "Connected"
+        assert ctx.status["device.wifi"] == "Idle"
         assert ("info", "Changes discarded — Reset is not a factory reset") in sent
     asyncio.run(run())
 

@@ -9,7 +9,7 @@
   var MASK = "********";
   var AP_PASS = "A1B2-C3D4-E5F6-7A8B";
   var HOME_IP = "192.168.1.42";
-  var NOT_FOUND = "Failed: not found";
+  var FAILED_PASSWORD = "Failed: password";
   var UPLOAD_DELAY = 200;
   var SCAN_DELAY = 500;
   var SCAN_COOLDOWN = 3000;
@@ -236,7 +236,7 @@
       joinTimers.length = 0;
       var fail = capturedPass === "fail" || FAIL_NAMES[ssid.toLowerCase()] === true;
       if (fail) {
-        wifi = NOT_FOUND;
+        wifi = FAILED_PASSWORD;
         home_ip = "—";
         rssi = 0;
       } else {

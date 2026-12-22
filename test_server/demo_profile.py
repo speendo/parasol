@@ -36,7 +36,7 @@ JOIN_DELAY = 1.5
 SCAN_DELAY = 0.5
 SCAN_COOLDOWN = 3.0
 HOME_IP = "192.168.1.42"
-NOT_FOUND = "Failed: not found"
+FAILED_PASSWORD = "Failed: password"
 
 
 class DemoCtx:
@@ -58,13 +58,16 @@ class DemoRuntime:
         self.password = ""
         self.saved = {}
         self.saved_password = ""
-        self.saved_wifi = ("Connected", HOME_IP, -55)
-        self.wifi = "Connected"
-        self.home_ip = HOME_IP
-        self.rssi = -55
+        self.saved_wifi = ("Idle", "—", 0)
+        self.wifi = "Idle"
+        self.home_ip = "—"
+        self.rssi = 0
         self._join_task = None
         self._scan_task = None
         self._scanning = False
+        self._join_starting = False
+        self._scan_gen = 0
+        self._join_gen = 0
         self._tick = 0
         self._change_count = 0
 
@@ -89,7 +92,9 @@ class DemoRuntime:
                 if value is not None:
                     status[store_key] = value
         self.password = "homenet-pass" if applied.get("wifi.password") == MASK else ""
-        self.wifi, self.home_ip, self.rssi = "Connected", HOME_IP, -55
+        self.wifi = STATUS["device"]["wifi"][2].get("value", "Idle")
+        self.home_ip = STATUS["device"]["home_ip"][2].get("value", "—")
+        self.rssi = STATUS["device"]["rssi"][2].get("value", 0)
         self._sync_status(DemoCtx(nvs, applied, status, _noop, _noop, _noop))
         self.saved = dict(applied)
         self.saved_password = self.password
@@ -281,10 +286,14 @@ class DemoRuntime:
         return "unknown"
 
     async def _start_scan(self, ctx):
+        self._scan_gen += 1
+        gen = self._scan_gen
         self._scanning = True
         self._set_button("wifi", "scan", enabled=False, help="Scanning…")
         self._set_button("wifi", "join", enabled=False)
         await ctx.broadcast()
+        if gen != self._scan_gen or not self._scanning:
+            return
         task = asyncio.create_task(self._scan(ctx))
         self._scan_task = task
         task.add_done_callback(lambda t: self._clear_task("_scan_task", t))
@@ -312,6 +321,7 @@ class DemoRuntime:
         await ctx.broadcast()
 
     def _cancel_scan(self):
+        self._scan_gen += 1
         task = self._scan_task
         active = task is not None or self._scanning
         if task is not None:
@@ -329,17 +339,25 @@ class DemoRuntime:
         if not self.password:
             await ctx.message("warning", "Enter a Wi-Fi password")
             return
+        self._join_gen += 1
+        gen = self._join_gen
+        self._join_starting = True
         self._set_button("wifi", "join", enabled=False, help="Joining…")
         self._set_button("wifi", "scan", enabled=False)
         await ctx.broadcast()
+        if gen != self._join_gen or not self._join_starting:
+            return
+        self._join_starting = False
         task = asyncio.create_task(
             self._join(ssid, self.password, ctx))
         self._join_task = task
         task.add_done_callback(lambda t: self._clear_task("_join_task", t))
 
     def _cancel_join(self):
+        self._join_gen += 1
         task = self._join_task
-        active = task is not None
+        active = task is not None or self._join_starting
+        self._join_starting = False
         if task is not None:
             task.cancel()
             self._join_task = None
@@ -356,7 +374,7 @@ class DemoRuntime:
                 await asyncio.sleep(COUNTDOWN_STEP)
             await asyncio.sleep(JOIN_DELAY)
             if password == "fail" or ssid.lower() in FAIL_NAMES:
-                self.wifi, self.home_ip, self.rssi = NOT_FOUND, "—", 0
+                self.wifi, self.home_ip, self.rssi = FAILED_PASSWORD, "—", 0
                 self._sync_status(ctx)
                 await ctx.message("warning",
                                   "Wi-Fi failed: wrong password for %s" % ssid)

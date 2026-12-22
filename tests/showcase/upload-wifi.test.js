@@ -203,7 +203,7 @@ test('Save persists only and does not start a join', async ({ page }) => {
   await expect(password).toHaveValue('********')
   await save.click()
   await expect(status).toHaveText('Saved 18 settings')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
   await expect(save).toBeHidden()
   expect(consoleLines.some(line => line.includes('Joining'))).toBe(false)
 })
@@ -256,7 +256,7 @@ test('Join fails for Neighbours Wi-Fi with the preview wrong-password message', 
   await join.click()
   await expect(status).toHaveText(
     'Wi-Fi failed: wrong password for Neighbours Wi-Fi', { timeout: 12000 })
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Failed: not found')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Failed: password')
   await expect(join).toBeEnabled()
   await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
 })
@@ -322,13 +322,13 @@ test('Reset during Join cancels countdown and restores saved Wi-Fi state', async
     'Changes discarded — Reset is not a factory reset')
   await expect(join).toBeEnabled()
   await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
-  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
+  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('—')
   await page.waitForTimeout(7000)
   const added = consoleLines.slice(beforeReset)
   expect(added.some(line => line.includes('Joining HomeNet') ||
     line.includes('Connected to HomeNet') || line.includes('wrong password'))).toBe(false)
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
 })
 
 test('Reboot during Join cancels it and reconnects with restored buttons and status', async ({ page }) => {
@@ -351,8 +351,8 @@ test('Reboot during Join cancels it and reconnects with restored buttons and sta
     'Connect using the SSID and password above')
   await expect(page.locator('[id="action-wifi.scan-helper"]')).toHaveText(
     'Find nearby 2.4 GHz networks')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
-  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
+  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('—')
 })
 
 test('Save during an active Join does not snapshot transient Joining state', async ({ page }) => {
@@ -383,8 +383,8 @@ test('Save during an active Join does not snapshot transient Joining state', asy
   await expect(page.locator('#btn-reset')).toBeVisible()
   await page.locator('#btn-reset').click()
   await expect(status).toHaveText('Changes discarded — Reset is not a factory reset')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
-  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('192.168.1.42')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
+  await expect(page.locator('[name="st-device.home_ip"]')).toHaveValue('—')
 })
 
 test('password is masked after apply and never appears in console output', async ({ page }) => {

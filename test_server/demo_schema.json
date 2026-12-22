@@ -58,9 +58,9 @@
       "uptime": ["text", "Uptime", {"value": "0s", "help": "Refreshed every 3 seconds"}],
       "heap": ["text", "Free heap", {"value": "180 KB"}],
       "ap_ip": ["text", "AP IP", {"value": "192.168.4.1"}],
-      "home_ip": ["text", "Home IP", {"value": "192.168.1.42"}],
-      "wifi": ["text", "Wi-Fi", {"value": "Connected"}],
-      "rssi": ["number", "RSSI", {"value": -55}]
+      "home_ip": ["text", "Home IP", {"value": "—"}],
+      "wifi": ["text", "Wi-Fi", {"value": "Idle"}],
+      "rssi": ["number", "RSSI", {"value": 0}]
     }
   }
 }

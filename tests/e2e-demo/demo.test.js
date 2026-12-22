@@ -171,7 +171,7 @@ test('Save does not join; Join uses unsaved credentials and keeps Save dirty', a
   await expect(password).toHaveValue('********')
   await save.click()
   await expect(save).toBeHidden()
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
   await page.waitForTimeout(300)
   expect(consoleLines.some(line => line.includes('Joining'))).toBe(false)
 
@@ -219,11 +219,11 @@ test('Reset cancels a Join and restores buttons and options', async ({ page }) =
     'Connect using the SSID and password above')
   await expect(page.locator('[id="action-wifi.scan-helper"]')).toHaveText(
     'Find nearby 2.4 GHz networks')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
   await page.waitForTimeout(7000)
   await expect(page.locator('#status-text')).toHaveText(
     'Changes discarded — Reset is not a factory reset')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
 })
 
 test('Reboot cancels a Join and reconnects with restored controls', async ({ page }) => {
@@ -246,5 +246,5 @@ test('Reboot cancels a Join and reconnects with restored controls', async ({ pag
   await expect(page.locator('[id="action-wifi.scan"]')).toBeEnabled()
   await expect(page.locator('[id="action-wifi.join-helper"]')).toHaveText(
     'Connect using the SSID and password above')
-  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Connected')
+  await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
 })
