@@ -162,6 +162,8 @@ static char g_saved_pass[PASS_MAX + 1];
 static char g_join_pass[PASS_MAX + 1];
 static char g_saved_ssid[SSID_MAX + 1];
 static char g_join_ssid[SSID_MAX + 1];
+static char g_active_ssid[SSID_MAX + 1];
+static char g_active_pass[PASS_MAX + 1];
 static bool g_pass_set;
 static bool g_pass_pending;
 
@@ -191,6 +193,7 @@ static unsigned long g_join_begin_at;
 static unsigned long g_join_print_at;
 static unsigned long g_attempt_at;
 static volatile uint8_t g_disconnect_reason;
+static bool g_reconnect_pending;
 
 /* Async Wi-Fi scan state. Loop owns all WiFi scan calls; callbacks only set
  * request flags and update button presentation. */
@@ -976,6 +979,8 @@ static esp_err_t on_save(void) {
         g_scan_cancel_req = true;
         WiFi.disconnect(false, false);
         g_pass[0] = '\0';
+        g_active_ssid[0] = '\0';
+        g_active_pass[0] = '\0';
         g_pass_set = g_pass_pending = false;
         prsl_set_str("wifi.password", "");
         wifi_status(WIFI_IDLE, "Idle", "—");
@@ -1071,7 +1076,7 @@ static esp_err_t on_reset(void) {
     load_note_from_fs();
     reload_store_from_nvs();
 
-    if (WiFi.status() == WL_CONNECTED && g_saved_ssid[0]) {
+    if (WiFi.status() == WL_CONNECTED) {
         char ip[20];
         snprintf(ip, sizeof ip, "%s", WiFi.localIP().toString().c_str());
         wifi_status(WIFI_CONNECTED, "Connected", ip);
@@ -1537,6 +1542,7 @@ static void cancel_join(void) {
     g_join_attempts = 0;
     g_join_begin_at = 0;
     g_join_pass[0] = '\0';
+    g_reconnect_pending = false;
 }
 
 /* Local state-machine helper: schedule a join. Save uses a 5-second countdown
@@ -1608,7 +1614,10 @@ static void enter_scan_cooldown(void) {
  * clear working buffers. prsl_set_field_options() copies the strings during
  * the call; nothing points at these arrays afterwards. */
 static void scan_finish(int found) {
-    DemoScanInput in[SCAN_INPUT_MAX];
+    /* Only loop() calls this; keep the scratch arrays off the task stack. */
+    static DemoScanInput in[SCAN_INPUT_MAX];
+    static DemoScanOption out[SCAN_MAX_OPTIONS];
+    static const char *opts[SCAN_MAX_OPTIONS][2];
     int in_n = 0;
     for (int i = 0; i < found && in_n < SCAN_INPUT_MAX; i++) {
         String ssid = WiFi.SSID(i);
@@ -1617,13 +1626,11 @@ static void scan_finish(int found) {
         in[in_n].rssi = WiFi.RSSI(i);
         in_n++;
     }
-    DemoScanOption out[SCAN_MAX_OPTIONS];
     int count = demo_build_scan_options(in, in_n, out, SCAN_MAX_OPTIONS);
     WiFi.scanDelete();
 
     bool ok = true;
     if (count > 0) {
-        const char *opts[SCAN_MAX_OPTIONS][2];
         for (int i = 0; i < count; i++) {
             opts[i][0] = out[i].value;
             opts[i][1] = out[i].label;
@@ -1810,8 +1817,11 @@ static void wifi_loop(void) {
             prsl_message(PRSL_MSG_INFO, msg);
             log_line(LOG_INFO, "%s", msg);
             Serial.printf("STA IP: %s\n", ip);
+            snprintf(g_active_ssid, sizeof g_active_ssid, "%s", g_join_ssid);
+            snprintf(g_active_pass, sizeof g_active_pass, "%s", g_join_pass);
             g_join_attempts = 0;
             g_join_pass[0] = '\0';
+            g_reconnect_pending = false;
             return;
         }
 
@@ -1839,14 +1849,24 @@ static void wifi_loop(void) {
     if (g_wifi_state == WIFI_CONNECTED &&
         (WiFi.status() != WL_CONNECTED ||
          WiFi.localIP() == IPAddress(0, 0, 0, 0))) {
-        /* The joined network dropped: retry with the saved credentials. */
+        if (!g_reconnect_pending) {
+            g_reconnect_pending = true;
+            prsl_message(PRSL_MSG_WARNING, "Wi-Fi dropped; reconnecting");
+            log_line(LOG_WARN, "Wi-Fi dropped; reconnecting");
+        }
+        /* Defer reconnect until any scan/cooldown finishes. */
+        if (wifi_scan_active() || g_scan_cancel_req) return;
+        g_reconnect_pending = false;
         g_join_attempts = 0;
-        snprintf(g_join_ssid, sizeof g_join_ssid, "%s", g_saved_ssid);
-        snprintf(g_join_pass, sizeof g_join_pass, "%s", g_saved_pass);
+        if (g_active_ssid[0]) {
+            snprintf(g_join_ssid, sizeof g_join_ssid, "%s", g_active_ssid);
+            snprintf(g_join_pass, sizeof g_join_pass, "%s", g_active_pass);
+        } else {
+            snprintf(g_join_ssid, sizeof g_join_ssid, "%s", g_saved_ssid);
+            snprintf(g_join_pass, sizeof g_join_pass, "%s", g_saved_pass);
+        }
         wifi_status(WIFI_RETRY_WAIT, "Joining", "—");
         g_join_begin_at = now;
-        prsl_message(PRSL_MSG_WARNING, "Wi-Fi dropped; reconnecting");
-        log_line(LOG_WARN, "Wi-Fi dropped; reconnecting");
     }
 }
 
@@ -2011,6 +2031,8 @@ static void serial_forget(void) {
     g_scan_cancel_req = true;
     WiFi.disconnect(false, false);
     g_pass[0] = '\0';
+    g_active_ssid[0] = '\0';
+    g_active_pass[0] = '\0';
     g_pass_set = g_pass_pending = false;
     g_saved_ssid[0] = g_saved_pass[0] = '\0';
     prsl_set_str("wifi.ssid", "");
@@ -2179,6 +2201,7 @@ void loop() {
 
     /* Reboot requests from on_reboot or serial "stop" run from the main loop. */
     if (g_reboot_at && now >= g_reboot_at) esp_restart();
+    if (g_reboot_at && g_scan_cancel_req) scan_loop();
     if (g_stopped || g_reboot_at) {
         delay(10);
         return;

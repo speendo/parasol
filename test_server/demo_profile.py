@@ -170,7 +170,8 @@ class DemoRuntime:
 
         self.saved = dict(ctx.applied)
         self.saved_password = self.password
-        self.saved_wifi = (self.wifi, self.home_ip, self.rssi)
+        if self.wifi != "Joining":
+            self.saved_wifi = (self.wifi, self.home_ip, self.rssi)
 
         if simulate:
             self._change_count += 1

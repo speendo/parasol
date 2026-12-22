@@ -394,6 +394,28 @@ def test_save_empty_ssid_cancels_scan_and_join(monkeypatch):
     asyncio.run(run_join())
 
 
+def test_save_during_join_does_not_snapshot_joining_for_reset(monkeypatch):
+    monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 5.0)
+
+    async def run():
+        demo, ctx, _ = seeded()
+        ctx.applied["wifi.ssid"] = "HomeNet"
+        demo.password = "homepass"
+        assert await demo.press("wifi", "join", ctx) == "ok"
+        await asyncio.sleep(0)
+        assert demo.wifi == "Joining"
+        await demo.save({"owner": {
+            "email": ["email", "Email", {"value": "mid@example.com"}],
+        }}, ctx)
+        assert demo.saved_wifi[0] != "Joining"
+        await demo.reset(ctx)
+        assert demo._join_task is None
+        assert ctx.status["device.wifi"] == "Connected"
+        assert ctx.status["device.home_ip"] == demo_profile.HOME_IP
+
+    asyncio.run(run())
+
+
 def test_reboot_cancels_scan_and_join_and_restores_controls(monkeypatch):
     monkeypatch.setattr(demo_profile, "SCAN_DELAY", 5.0)
     monkeypatch.setattr(demo_profile, "COUNTDOWN_STEP", 5.0)

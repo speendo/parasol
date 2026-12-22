@@ -21,21 +21,22 @@ struct DemoScanOption {
 inline int demo_build_scan_options(const DemoScanInput *in, int in_count,
                                    DemoScanOption *out, int max_out) {
     if (!in || !out || in_count <= 0 || max_out <= 0) return 0;
-    // The demo only needs a small bounded list; keep the helper allocation-free.
-    if (max_out > 64) max_out = 64;
+    // The demo only needs a small bounded list; keep the helper allocation-free
+    // and small enough for the ESP32 loop task stack.
+    if (max_out > 16) max_out = 16;
 
     struct Slot {
-        DemoScanOption opt;
+        char value[DEMO_SCAN_SSID_MAX + 1];
         int rssi;
     };
-    Slot slots[64];
+    Slot slots[16];
     int count = 0;
 
     for (int i = 0; i < in_count; i++) {
         if (!in[i].ssid[0]) continue;
         int found = -1;
         for (int j = 0; j < count; j++) {
-            if (strcmp(slots[j].opt.value, in[i].ssid) == 0) {
+            if (strcmp(slots[j].value, in[i].ssid) == 0) {
                 found = j;
                 break;
             }
@@ -52,16 +53,16 @@ inline int demo_build_scan_options(const DemoScanInput *in, int in_count,
             for (int j = 1; j < count; j++) {
                 bool worse = slots[j].rssi < slots[worst].rssi ||
                     (slots[j].rssi == slots[worst].rssi &&
-                     strcmp(slots[j].opt.value, slots[worst].opt.value) > 0);
+                     strcmp(slots[j].value, slots[worst].value) > 0);
                 if (worse) worst = j;
             }
             bool better = in[i].rssi > slots[worst].rssi ||
                 (in[i].rssi == slots[worst].rssi &&
-                 strcmp(in[i].ssid, slots[worst].opt.value) < 0);
+                 strcmp(in[i].ssid, slots[worst].value) < 0);
             if (!better) continue;
             slot = worst;
         }
-        std::snprintf(slots[slot].opt.value, sizeof slots[slot].opt.value,
+        std::snprintf(slots[slot].value, sizeof slots[slot].value,
                       "%s", in[i].ssid);
         slots[slot].rssi = in[i].rssi;
     }
@@ -72,7 +73,7 @@ inline int demo_build_scan_options(const DemoScanInput *in, int in_count,
         while (j >= 0) {
             bool after = slots[j].rssi < key.rssi ||
                 (slots[j].rssi == key.rssi &&
-                 strcmp(slots[j].opt.value, key.opt.value) > 0);
+                 strcmp(slots[j].value, key.value) > 0);
             if (!after) break;
             slots[j + 1] = slots[j];
             j--;
@@ -81,7 +82,7 @@ inline int demo_build_scan_options(const DemoScanInput *in, int in_count,
     }
 
     for (int i = 0; i < count; i++) {
-        out[i] = slots[i].opt;
+        std::snprintf(out[i].value, sizeof out[i].value, "%s", slots[i].value);
         std::snprintf(out[i].label, sizeof out[i].label, "%s (%d dBm)",
                       out[i].value, slots[i].rssi);
     }
