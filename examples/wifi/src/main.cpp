@@ -180,11 +180,14 @@ static esp_err_t on_wifi_set(const char *group_id, const char *key,
         }
         size_t n = strlen(raw);
         if (n < PASS_MIN || n > PASS_MAX) return ESP_ERR_INVALID_ARG;
+        bool changed = !g_pass_set || strcmp(g_pass, raw) != 0;
         snprintf(g_pass, sizeof g_pass, "%s", raw);
         g_pass_set = true;
-        g_pass_pending = true;
+        if (changed) {
+            g_pass_pending = true;
+            prsl_set_dirty(true);
+        }
         prsl_set_str("wifi.password", PASSWORD_MASK);
-        prsl_set_dirty(true);
         return ESP_OK;
     }
     return ESP_ERR_INVALID_ARG;
@@ -244,16 +247,6 @@ static esp_err_t on_save(void) {
     snprintf(ssid, sizeof ssid, "%s", ps ? ps : "");
     bool clear_wifi = ssid[0] == '\0';
 
-    if (clear_wifi) {
-        cancel_join();
-        g_scan_cancel_req = true;
-        WiFi.disconnect(false, false);
-        g_pass[0] = '\0';
-        g_pass_set = g_pass_pending = false;
-        prsl_set_str("wifi.password", "");
-        wifi_status(WIFI_IDLE, "Idle", "—");
-    }
-
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return ESP_FAIL;
     bool ok = true;
@@ -269,7 +262,17 @@ static esp_err_t on_save(void) {
     nvs_close(h);
     if (!ok || commit != ESP_OK) return ESP_FAIL;
 
-    if (g_pass_pending) g_pass_pending = false;
+    if (clear_wifi) {
+        cancel_join();
+        g_scan_cancel_req = true;
+        WiFi.disconnect(false, false);
+        g_pass[0] = '\0';
+        g_pass_set = g_pass_pending = false;
+        prsl_set_str("wifi.password", "");
+        wifi_status(WIFI_IDLE, "Idle", "—");
+    } else if (g_pass_pending) {
+        g_pass_pending = false;
+    }
     prsl_message(PRSL_MSG_INFO, clear_wifi ? "Wi-Fi cleared" : "Saved Wi-Fi credentials");
     Serial.println(clear_wifi ? "Wi-Fi cleared" : "Saved Wi-Fi credentials");
     return ESP_OK;
