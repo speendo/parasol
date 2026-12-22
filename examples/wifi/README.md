@@ -22,8 +22,9 @@ pio device monitor -b 115200
 
 `platformio.ini` links this checkout for development. Replace the
 `symlink://../..` dependency with a Parasol release tarball when copying the
-example into a real project. `esp32dev` is the required target; `esp32s3` is
-also provided.
+example into a real project. Also copy `examples/common/scan_options.h` next to
+`src/main.cpp` and remove `-I$PROJECT_DIR/../common` from `build_flags` (or keep
+the shared path). `esp32dev` is the required target; `esp32s3` is also provided.
 
 The first serial output is the boot banner with the management AP SSID
 (`parasol-wifi-XXXX`), its generated per-device passphrase, and `192.168.4.1`.
@@ -75,14 +76,73 @@ looks stale.
 If you want an explicit picker instead of native datalist suggestions, keep the
 same Save/Join/scan behavior and change only the SSID controls:
 
-1. Register a `select` for scanned networks (for example `wifi.picked`), with
-   initial options `{{"", "Choose network"}}`.
-2. Register a manual SSID `text` field (for example `wifi.manual_ssid`) and a
-   checkbox `wifi.manual` meaning “use the manual SSID”.
-3. In `scan_finish()`, call `prsl_set_field_options("wifi", "picked", opts, n)`
+1. Replace the `wifi.ssid` text field with a scanned-network `select`, a manual
+   SSID `text` field, and a checkbox selecting the manual field. Register them
+   with callbacks that validate input and mark dirty on real changes:
+
+```cpp
+static const char *picked_opts[][2] = {{"", "Choose network"}};
+
+static esp_err_t on_picked_set(const char *g, const char *k,
+                               const prsl_val_t *v) {
+    (void)g; (void)k;
+    if (v->kind != PRSL_VAL_STRING || !v->u.str) return ESP_ERR_INVALID_ARG;
+    if (set_str_changed("wifi.picked", v->u.str)) prsl_set_dirty(true);
+    return ESP_OK;
+}
+
+static esp_err_t on_manual_ssid_set(const char *g, const char *k,
+                                    const prsl_val_t *v) {
+    (void)g; (void)k;
+    if (v->kind != PRSL_VAL_STRING || !v->u.str ||
+        strlen(v->u.str) > SSID_MAX) return ESP_ERR_INVALID_ARG;
+    if (set_str_changed("wifi.manual_ssid", v->u.str)) prsl_set_dirty(true);
+    return ESP_OK;
+}
+
+static esp_err_t on_manual_set(const char *g, const char *k,
+                               const prsl_val_t *v) {
+    (void)g; (void)k;
+    if (v->kind != PRSL_VAL_BOOL) return ESP_ERR_INVALID_ARG;
+    bool old = false;
+    prsl_get_bool("wifi.manual", &old);
+    if (old != v->u.b) {
+        prsl_set_bool("wifi.manual", v->u.b);
+        prsl_set_dirty(true);
+    }
+    return ESP_OK;
+}
+
+static const prsl_field_opts_t picked_f_opts = {
+    .on_set = on_picked_set, .help = "Network from the last Scan",
+};
+static const prsl_field_opts_t manual_ssid_opts = {
+    .on_set = on_manual_ssid_set,
+    .help = "Network name (1–32 characters)",
+    .attrs = "{'maxlength':32,'placeholder':'MyNetwork'}",
+};
+static const prsl_field_opts_t manual_opts = {
+    .on_set = on_manual_set, .help = "Use the manual SSID instead of the picker",
+};
+
+// Inside register_fields(), in place of the existing ssid field:
+prsl_add_field_opts(PRSL_SELECT, "wifi", "picked", "Network",
+                    picked_opts, 1, &picked_f_opts);
+prsl_add_field(PRSL_TEXT, "wifi", "manual_ssid", "Manual SSID",
+               &manual_ssid_opts);
+prsl_add_field(PRSL_CHECKBOX, "wifi", "manual", "Use manual SSID",
+               &manual_opts);
+```
+
+   These are draft controls, not saved fields: initialize `wifi.picked` to `""`,
+   `wifi.manual_ssid` to `""`, and `wifi.manual` to `false` before `prsl_init()`
+   (as the demo does for typed fields without `on_get`).
+
+2. In `scan_finish()`, call `prsl_set_field_options("wifi", "picked", opts, n)`
    instead of updating `wifi.ssid`; put `{"", "Choose network"}` first in the
-   options list.
-4. Route Save and Join through one helper:
+   options list (allocate `opts` for `SCAN_MAX_OPTIONS + 1` entries).
+
+3. Route Save and Join through one helper:
 
 ```cpp
 static const char *effective_ssid(void) {
@@ -94,9 +154,8 @@ static const char *effective_ssid(void) {
 
 Use `effective_ssid()` in `on_save()` and `on_join_press()` instead of reading
 `prsl_get("wifi.ssid")`. Keep the password field, scan/join state machine,
-button states, and cooldown unchanged. The extra controls are UI drafts; Save
-persists only the effective SSID and password. This is a recipe, not a second
-maintained example.
+button states, and cooldown unchanged. Save persists only the effective SSID
+and password. This is a recipe, not a second maintained example.
 
 ## Optional boot auto-join
 
