@@ -624,6 +624,28 @@ def test_reset_demo_endpoint_404_without_demo():
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
 
 
+def test_preview_schema_matches_shared_json_without_overlay():
+    code = """
+import json
+from pathlib import Path
+from test_server import demo_profile
+raw = json.loads(Path('test_server/demo_schema.json').read_text())
+assert demo_profile.SETTINGS == raw['settings']
+assert demo_profile.STATUS == raw['status']
+wifi = demo_profile.SETTINGS['wifi']
+assert list(wifi) == ['label', 'ssid', 'scan', 'password', 'join', 'auto_join']
+assert wifi['ssid'][2]['value'] == '' and wifi['ssid'][2]['options'] == []
+assert wifi['password'][2]['value'] == ''
+assert wifi['scan'][1:] == ['Scan', {
+    'enabled': True, 'variant': 'secondary',
+    'help': 'Find nearby 2.4 GHz networks'}]
+assert wifi['join'][1:] == ['Join', {
+    'enabled': True, 'help': 'Connect using the SSID and password above'}]
+"""
+    env = dict(os.environ, PARASOL_DEMO="1")
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
+
 def test_ws_apply_ignores_button_entries():
     env = dict(os.environ, PARASOL_DEMO="1")
     code = """

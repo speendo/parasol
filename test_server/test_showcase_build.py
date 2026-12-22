@@ -33,6 +33,15 @@ def test_build_showcase_writes_rendered_site(tmp_path):
     start = html.index(marker) + len(marker)
     embedded = json.loads(html[start:html.index(";</script>", start)])
     assert embedded == schema
+    wifi = embedded["settings"]["wifi"]
+    assert list(wifi) == ["label", "ssid", "scan", "password", "join", "auto_join"]
+    assert wifi["ssid"][2]["value"] == "" and wifi["ssid"][2]["options"] == []
+    assert wifi["password"][2]["value"] == ""
+    assert wifi["scan"][1:] == ["Scan", {
+        "enabled": True, "variant": "secondary",
+        "help": "Find nearby 2.4 GHz networks"}]
+    assert wifi["join"][1:] == ["Join", {
+        "enabled": True, "help": "Connect using the SSID and password above"}]
     assert html.index('src="mock.js"') < html.index('src="app.min.js"')
     assert 'id="showcase-banner"' in html
     assert "Nothing leaves your browser." in html
