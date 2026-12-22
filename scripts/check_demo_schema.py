@@ -2,9 +2,10 @@
 """Compare the demo firmware's C registrations with the frozen JSON schema.
 
 The registration calls in examples/demo/src/main.cpp must stay one per line so
-this parser can stay simple. It checks group IDs/labels and field keys/labels/
-types; range bounds, options, defaults, attrs, and help text remain a manual
-parity checklist (see the spec).
+this parser can stay simple. It checks group IDs/labels and the combined ordered
+field/button sequence (keys/labels/types); range bounds, options, defaults,
+attrs, button appearance, and help text remain a manual parity checklist (see
+the spec).
 """
 import argparse
 import json
@@ -34,8 +35,8 @@ TYPE_MAP = {
 }
 
 _CALL_RE = re.compile(
-    r"^(prsl_add_group|prsl_add_field|prsl_add_field_opts|prsl_add_file_field)"
-    r"\s*\((.*)\)\s*;$"
+    r"^(prsl_add_group|prsl_add_field|prsl_add_field_opts|prsl_add_file_field"
+    r"|prsl_add_button)\s*\((.*)\)\s*;$"
 )
 _PREFIX_RE = re.compile(r"^prsl_add_\w+\s*\(")
 
@@ -139,7 +140,8 @@ def _wire_type(token):
 
 def parse_registrations(source):
     groups = {}
-    fields = {}
+    controls = []
+    seen = set()
     for lineno, raw in enumerate(source.splitlines(), 1):
         line = _strip_comment(raw).strip()
         if not line:
@@ -161,12 +163,18 @@ def parse_registrations(source):
             if gid in groups:
                 raise ValueError("line %d: duplicate group %r" % (lineno, gid))
             groups[gid] = label
+        elif call == "prsl_add_button":
+            if len(args) != 4:
+                raise ValueError("line %d: prsl_add_button expects 4 args" % lineno)
+            gid, key, label = (_c_string(args[0]), _c_string(args[1]),
+                               _c_string(args[2]))
+            _add_control(controls, seen, lineno, gid, key, "button", label)
         elif call == "prsl_add_file_field":
             if len(args) != 4:
                 raise ValueError("line %d: prsl_add_file_field expects 4 args" % lineno)
             gid, key, label = (_c_string(args[0]), _c_string(args[1]),
                                _c_string(args[2]))
-            _add_field(fields, lineno, gid, key, "file", label)
+            _add_control(controls, seen, lineno, gid, key, "file", label)
         else:
             need = 5 if call == "prsl_add_field" else 7
             if len(args) != need:
@@ -175,17 +183,15 @@ def parse_registrations(source):
             ftype = _wire_type(args[0])
             gid, key, label = (_c_string(args[1]), _c_string(args[2]),
                                _c_string(args[3]))
-            _add_field(fields, lineno, gid, key, ftype, label)
-    return {
-        "groups": groups,
-        "fields": [(g, k, f[0], f[1]) for (g, k), f in fields.items()],
-    }
+            _add_control(controls, seen, lineno, gid, key, ftype, label)
+    return {"groups": groups, "controls": controls}
 
 
-def _add_field(fields, lineno, gid, key, ftype, label):
-    if (gid, key) in fields:
-        raise ValueError("line %d: duplicate field %s.%s" % (lineno, gid, key))
-    fields[(gid, key)] = (ftype, label)
+def _add_control(controls, seen, lineno, gid, key, kind, label):
+    if (gid, key) in seen:
+        raise ValueError("line %d: duplicate control %s.%s" % (lineno, gid, key))
+    seen.add((gid, key))
+    controls.append((gid, key, kind, label))
 
 
 def load_schema(path):
@@ -195,19 +201,19 @@ def load_schema(path):
         for gid, group in raw.get(section, {}).items():
             if gid in schema:
                 raise ValueError("duplicate schema group %r" % gid)
-            fields = {}
+            controls = []
             for key, field in group.items():
                 if key == "label":
                     continue
-                fields[key] = (field[0], field[1])
-            schema[gid] = {"label": group.get("label", ""), "fields": fields}
+                controls.append((key, field[0], field[1]))
+            schema[gid] = {"label": group.get("label", ""), "controls": controls}
     return schema
 
 
 def compare(schema, regs):
     errors = []
     fw_groups = regs["groups"]
-    fw_fields = {(g, k): (t, l) for g, k, t, l in regs["fields"]}
+    fw_controls = regs["controls"]
 
     for gid in sorted(fw_groups):
         if gid not in schema:
@@ -219,22 +225,41 @@ def compare(schema, regs):
         if fw_groups[gid] != schema[gid]["label"]:
             errors.append('group label mismatch "%s": firmware %r != schema %r'
                           % (gid, fw_groups[gid], schema[gid]["label"]))
-        expected = schema[gid]["fields"]
-        for key in sorted(expected):
-            if (gid, key) not in fw_fields:
-                errors.append('missing field "%s.%s"' % (gid, key))
-        for key in sorted(k for g, k in fw_fields if g == gid):
-            if key not in expected:
-                errors.append('unexpected field "%s.%s"' % (gid, key))
+        expected = schema[gid]["controls"]
+        actual = [(k, kind, label) for g, k, kind, label in fw_controls
+                  if g == gid]
+        exp_pos = {key: i + 1 for i, (key, _kind, _label) in enumerate(expected)}
+        act_pos = {key: i + 1 for i, (key, _kind, _label) in enumerate(actual)}
+        exp_map = {key: (kind, label) for key, kind, label in expected}
+        act_map = {key: (kind, label) for key, kind, label in actual}
+
+        for key in exp_map:
+            if key not in act_map:
+                errors.append('missing control "%s.%s" at expected position %d'
+                              % (gid, key, exp_pos[key]))
+        for key in act_map:
+            if key not in exp_map:
+                errors.append('unexpected control "%s.%s" at firmware position %d'
+                              % (gid, key, act_pos[key]))
                 continue
-            ftype, flabel = fw_fields[(gid, key)]
-            stype, slabel = expected[key]
-            if ftype != stype:
+            etype, elabel = exp_map[key]
+            atype, alabel = act_map[key]
+            if atype != etype:
                 errors.append('type mismatch "%s.%s": firmware %r != schema %r'
-                              % (gid, key, ftype, stype))
-            if flabel != slabel:
+                              % (gid, key, atype, etype))
+            if alabel != elabel:
                 errors.append('label mismatch "%s.%s": firmware %r != schema %r'
-                              % (gid, key, flabel, slabel))
+                              % (gid, key, alabel, elabel))
+
+        common_expected = [k for k, _t, _l in expected if k in act_map]
+        common_actual = [k for k, _t, _l in actual if k in exp_map]
+        if common_expected != common_actual:
+            for key in common_expected:
+                if exp_pos[key] != act_pos[key]:
+                    errors.append('order mismatch "%s.%s": expected position %d, '
+                                  'firmware position %d'
+                                  % (gid, key, exp_pos[key], act_pos[key]))
+                    break
     return errors
 
 
@@ -254,8 +279,8 @@ def main(argv=None):
         for err in errors:
             print("DRIFT: %s" % err, file=sys.stderr)
         return 1
-    print("OK: demo schema matches %d groups, %d fields" %
-          (len(regs["groups"]), len(regs["fields"])))
+    print("OK: demo schema matches %d groups, %d controls" %
+          (len(regs["groups"]), len(regs["controls"])))
     return 0
 
 
