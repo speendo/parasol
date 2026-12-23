@@ -476,8 +476,8 @@ var parasol = (function () {
     s.active = -1;
     for (var i = 0; i < s.options.length; i++) {
       var opt = s.options[i];
-      var v = String(opt[0]);
-      var l = opt[1] == null ? v : String(opt[1]);
+      var v = '' + opt[0];
+      var l = opt[1] == null ? v : '' + opt[1];
       if (q && v.toLowerCase().indexOf(q) < 0 && l.toLowerCase().indexOf(q) < 0) continue;
       var row = document.createElement('div');
       row.id = s.list.id + '-o' + s.rows.length;
@@ -491,7 +491,8 @@ var parasol = (function () {
     input.removeAttribute('aria-activedescendant');
     var show = s.open && s.rows.length > 0;
     s.list.hidden = !show;
-    input.setAttribute('aria-expanded', show ? 'true' : 'false');
+    s.list.style.top = input.offsetTop + input.offsetHeight + 'px';
+    input.setAttribute('aria-expanded', '' + show);
   }
 
   function moveSug(input, delta) {
@@ -515,7 +516,7 @@ var parasol = (function () {
   /** Sync editable text suggestions into a small accessible combobox. */
   function syncTextSuggestions(input, container, field, effectivePrefix, isStatus) {
     var id = effectivePrefix + '.' + field.key + '-suggestions';
-    var list = container.querySelector('div.sug[id="' + id + '"]');
+    var list = container.querySelector('[id="' + id + '"]');
     var options = field.opts && field.opts.options ? field.opts.options : [];
     if (isStatus || !validOptions(options) || !options.length) {
       if (list && list.parentNode) list.parentNode.removeChild(list);
@@ -530,9 +531,9 @@ var parasol = (function () {
     if (!list) {
       list = document.createElement('div');
       list.id = id;
-      list.className = 'sug';
+      list.className = 's';
       list.setAttribute('role', 'listbox');
-      list.setAttribute('aria-label', field.label || id);
+      list.setAttribute('aria-label', field.label);
       list.hidden = true;
       container.style.position = 'relative';
       container.appendChild(list);
