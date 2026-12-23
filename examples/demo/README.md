@@ -102,9 +102,8 @@ network.
   active Wi-Fi work, clears the network and suggestions, and returns to Idle;
   `forget` on serial does the same. After apply the password field shows
   `********`; the real value is never shown again, logged, or broadcast. The
-  SSID suggestions use the browser-native datalist; Firefox can show an empty or
-  stale suggestion popup after clearing or dynamic updates, so type the value
-  directly or leave and re-enter the field if needed.
+  SSID suggestions use Parasol's built-in accessible suggestion list, so they
+  work in all major browsers; manual entry remains available.
 - **Serial:** `help`, `text <line>` (writes `/notes.txt`, pushes the new value;
   apply it in the dialog), `msg <info|warning|error> <text>`, `status` (settings
   and status values, including Owner fields; password masked), `ap`, `forget`,
