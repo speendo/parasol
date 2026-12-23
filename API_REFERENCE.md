@@ -22,7 +22,7 @@ WebSocket — all from firmware.
   - [Simple fields](#simple-fields)
   - [Select and radio fields](#select-and-radio-fields)
   - [Replaceable options and text suggestions](#replaceable-options-and-text-suggestions)
-- [File Upload](#file-upload)
+  - [File Upload](#file-upload)
 - [Buttons](#buttons)
   - [Registration](#registration)
   - [Runtime state](#runtime-state)
@@ -43,21 +43,29 @@ The minimum shape of a Parasol integration. Register all groups, fields, and
 buttons before `prsl_init`; only then start the server.
 
 ```c
-#include "prsl.h"
-#include "ESPAsyncWebServer.h"
+#include "prsl.h"                /* Parasol C API (brings esp_err.h) */
+#include "ESPAsyncWebServer.h"   /* AsyncWebServer object passed to prsl_init */
 
+/* Save callback: persist applied values; ESP_OK clears dirty and pushes. */
 static esp_err_t on_save(void) {
     return ESP_OK;
 }
 
 void setup_ui(AsyncWebServer *server) {
+    /* Register every group, field, and button before prsl_init. */
     prsl_add_group("system", "System");
-    prsl_add_field(PRSL_TEXT, "system", "name", "Name", NULL);
+    prsl_add_field(PRSL_TEXT, "system", "name", "Name", NULL); /* NULL opts = no callbacks/help */
 
+    /* prsl_init wires routes, WebSocket, and assets; prsl_start begins serving. */
     prsl_init(server, on_save, NULL, NULL);
     prsl_start();
 }
 ```
+
+`ESPAsyncWebServer` is needed in the sketch that constructs and passes the
+`AsyncWebServer`; its `AsyncTCP` transport and cJSON dependency are resolved by
+the Arduino-ESP32 core/library setup described in the
+[README](README.md#installing-on-esp32).
 
 For a complete NVS-backed sketch, see
 [`examples/basic/main.c`](examples/basic/main.c) and the
@@ -71,50 +79,95 @@ described in [the behavior reference](docs/reference/behavior.md).
 ### Initialization and start
 
 ```c
+/**
+ * @brief Load initial values and wire HTTP routes/assets after registration.
+ * @param server    Caller-owned, initialized AsyncWebServer.
+ * @param on_save   Persist callback, or NULL for no persistence.
+ * @param on_reset  Reset callback, or NULL to hide Reset.
+ * @param on_reboot Reboot callback, or NULL to hide Reboot.
+ * @return ESP_OK on success.
+ */
 esp_err_t prsl_init(AsyncWebServer *server, prsl_save_cb_t on_save,
                     prsl_reset_cb_t on_reset, prsl_reboot_cb_t on_reboot);
 
+/**
+ * @brief Attach the /api/events WebSocket endpoint and start the server.
+ * @return ESP_OK on success, ESP_ERR_INVALID_STATE if not initialized or already started.
+ */
 esp_err_t prsl_start(void);
 ```
 
-`prsl_init` snapshots the registered controls, loads initial values via
-`on_get`, wires the HTTP routes and WebSocket endpoint, and serves the embedded
-assets. `on_save`, `on_reset`, and `on_reboot` may be `NULL`; a `NULL` reset or
-reboot callback hides that action. `server` must be initialized by the caller.
-Call `prsl_init` once after all registration and then call `prsl_start` to
-begin serving. `prsl_start` returns `ESP_ERR_INVALID_STATE` if the library is
-not initialized or has already started.
+`prsl_init` snapshots the registered controls, loads initial values via each
+field's `on_get` callback, wires the HTTP routes, and serves the embedded
+assets. `on_save`, `on_reset`, and `on_reboot` are device-wide lifecycle
+callbacks rather than per-field callbacks: `prsl_init` stores them while
+wiring the Save, Reset, and Reboot routes. A `NULL` reset or reboot callback
+hides that action, and Parasol reports the resulting capabilities in `_meta`
+and through `prsl_has_reset()` / `prsl_has_reboot()`.
 
-The routes wired by `prsl_init` are `/api/settings/save`,
-`/api/settings/reset`, `/api/system/reboot`, `/api/button`, the upload
-endpoints, and `/api/events` (WebSocket). Details of their payloads are in
-[`WS_PROTOCOL.md`](WS_PROTOCOL.md).
+The [`on_save`](#save), [`on_reset`](#reset), and [`on_reboot`](#reboot)
+callbacks are documented in Callbacks. `server` must be initialized by the
+caller. Call `prsl_init` once after all registration and then call
+`prsl_start` to attach `/api/events`, start the server, and begin serving.
+`prsl_start` returns `ESP_ERR_INVALID_STATE` if the library is not initialized
+or has already started.
+
+The HTTP routes wired by `prsl_init` are `/api/settings/save`,
+`/api/settings/reset`, `/api/system/reboot`, `/api/button`, and the upload
+endpoints. Details of their payloads are in [`WS_PROTOCOL.md`](WS_PROTOCOL.md).
 
 ### Reload persisted values
 
 ```c
+/**
+ * @brief Re-run every field's on_get and push the refreshed settings.
+ * @return ESP_OK on success, ESP_ERR_INVALID_STATE if uninitialized or uploading.
+ */
 esp_err_t prsl_reset(void);
 ```
 
-`prsl_reset` calls every field's `on_get` callback again, replaces the applied
-values with the returned values, and pushes a settings update to connected
-clients. It does not invoke the `on_reset` callback. It returns
-`ESP_ERR_INVALID_STATE` when the library is not initialized or an upload is in
-progress.
+`prsl_reset` calls every field's [`on_get`](#field-options) callback again
+(including status fields), replaces the applied values with the returned
+values, clears dirty, and pushes a settings snapshot to connected clients.
+Fields without `on_get` become `null`, and updated status values are not
+broadcast until you also call `prsl_broadcast_status()`. Use it for
+**firmware-initiated** reloads from your persistence layer — for example after
+an external configuration import or a maintenance command.
+
+It is an application-callable helper, **not** the handler for the UI Reset
+button. That button calls the [`on_reset`](#reset) callback registered with
+`prsl_init`, and `prsl_reset` does not invoke it. Use `on_reset` when the user
+initiates a reset and you want to control exactly which values are reloaded,
+or update specific fields with `prsl_set_*` when live status or untouched
+values should be preserved. `prsl_reset` returns `ESP_ERR_INVALID_STATE` when
+the library is not initialized or an upload is in progress.
 
 ### Shutdown
 
 ```c
+/**
+ * @brief Tear down Parasol: close clients, stop the server, free the store.
+ * Call from the main task at a quiet moment, never from a request callback.
+ * @return ESP_OK on success, ESP_ERR_INVALID_STATE if not initialized or already stopped.
+ */
 esp_err_t prsl_stop(void);
 ```
 
-`prsl_stop` is a shutdown call, not a reboot step. Call it from the main task
-(`setup()`/`loop()`) at a quiet moment, when no request is in progress. Never
-call it from `on_save`, `on_reset`, `on_reboot`, `on_upload`, or `on_press`;
-those callbacks run inside requests whose state teardown needs.
+`prsl_stop` is a shutdown call, not a reboot step. A typical use is a temporary
+setup mode: keep the UI available for one-time provisioning or configuration
+(such as connecting to Wi-Fi or changing settings right after power-up), then
+call `prsl_stop()` from the main loop when that task is finished and continue
+without the web UI.
 
-Rebooting does not require `prsl_stop`: do pre-reboot cleanup in `on_reboot`
-and call `esp_restart()`. For an orderly shutdown, set a flag in `on_reboot`
+Call `prsl_stop` from the main task (`setup()`/`loop()`) at a quiet moment,
+when no request is in progress. Never call it from any library callback —
+[`on_get`](#field-options), [`on_set`](#field-options), [`on_upload`](#file-upload),
+[`on_press`](#buttons), [`on_save`](#save), [`on_reset`](#reset), or
+[`on_reboot`](#reboot). Request callbacks run inside requests whose state
+teardown needs; `on_get` runs while loading values.
+
+Rebooting does not require `prsl_stop`: do pre-reboot cleanup in
+[`on_reboot`](#reboot) and call `esp_restart()`. For an orderly shutdown, set a flag in `on_reboot`
 and call `prsl_stop()` followed by `esp_restart()` from the main loop. The
 library rejects new HTTP requests with `503 Stopping` once teardown begins.
 
@@ -129,12 +182,17 @@ stopped. Teardown races and upload abort details are in
 ### Capability queries
 
 ```c
+/** @brief Return true when an on_reset callback was registered. */
 bool prsl_has_reset(void);
+
+/** @brief Return true when an on_reboot callback was registered. */
 bool prsl_has_reboot(void);
 ```
 
-Return whether a non-`NULL` reset or reboot callback was registered with
-`prsl_init`. The Reset and Reboot controls use these checks.
+Return whether a non-`NULL` [`on_reset`](#reset) or [`on_reboot`](#reboot)
+callback was registered with `prsl_init`. The Reset and Reboot controls use
+these checks; Reset is shown only when dirty (or `always_show_save` is
+enabled).
 
 ---
 
@@ -144,14 +202,22 @@ Groups are top-level sections rendered as accordion panels. The group ID is
 used as the JSON key and DOM prefix.
 
 ```c
+/**
+ * @brief Register a group before adding its fields and buttons.
+ * @param group_id Group id; must not start with '_'.
+ * @param label    Display label, or NULL to let the browser derive it from group_id.
+ * @return ESP_OK on success; re-registering the same id and label is a no-op.
+ */
 esp_err_t prsl_add_group(const char *group_id, const char *label);
 ```
 
-`group_id` must be unique and must not start with `_`; the `_` namespace is
-reserved for protocol meta fields such as `_meta`. `label == NULL` auto-derives
-a display label from the ID (camelCase/snake_case splitting, title-cased).
-Register a group before its fields and buttons; registering into an unknown
-group returns `ESP_ERR_NOT_FOUND`.
+`group_id` must not start with `_`; the `_` namespace is reserved for protocol
+meta fields such as `_meta`. Re-registering the same id and label is a no-op;
+reusing an id with a different label returns `ESP_ERR_INVALID_STATE`.
+`label == NULL` omits the label and the browser derives a display title from
+the ID (camelCase/snake_case splitting, title-cased). Register a group before
+its fields and buttons; registering into an unknown group returns
+`ESP_ERR_NOT_FOUND`.
 
 ```c
 prsl_add_group("wifi", "Wi-Fi Setup");
@@ -169,13 +235,13 @@ prsl_add_group("auto_label_group", NULL); /* renders as "Auto Label Group" */
 
 | `prsl_type_t` | HTML rendered | Notes |
 |---|---|---|
-| `PRSL_TEXT` | `<input type="text">` | Editable settings text can carry suggestions |
-| `PRSL_NUMBER` | `<input type="number">` | Stored as a JSON number |
+| `PRSL_TEXT`* | `<input type="text">` | Editable settings text |
+| `PRSL_NUMBER`* | `<input type="number">` | Stored as a JSON number |
 | `PRSL_PASSWORD` | `<input type="password">` | Masked in the browser; transmitted normally |
-| `PRSL_EMAIL` | `<input type="email">` | Browser validates email format |
-| `PRSL_TEL` | `<input type="tel">` | |
-| `PRSL_URL` | `<input type="url">` | Browser validates URL format |
-| `PRSL_COLOR` | `<input type="color">` | Hex string, e.g. `"#ff0000"` |
+| `PRSL_EMAIL`* | `<input type="email">` | Browser validates email format |
+| `PRSL_TEL`* | `<input type="tel">` | |
+| `PRSL_URL`* | `<input type="url">` | Browser validates URL format |
+| `PRSL_COLOR`* | `<input type="color">` | Hex string, e.g. `"#ff0000"` |
 | `PRSL_SWITCH` | `<input type="checkbox" role="switch">` | True/false toggle |
 | `PRSL_CHECKBOX` | `<input type="checkbox">` | Three states: true, false, or `null` (indeterminate) |
 | `PRSL_RANGE` | `<input type="range">` | Use `attrs` for `min`/`max`/`step` |
@@ -188,9 +254,79 @@ Status fields (`is_status = true`) render read-only/disabled and are updated by
 status broadcasts. A key is unique within its group; keys must not contain dots
 because dots separate group and key in path strings such as `wifi.ssid`.
 
+\* These are HTML `<input>` type variants rather than separate widgets. With an
+`options` list, an editable settings `PRSL_TEXT` field adds an accessible
+suggestion dropdown; there is no separate combobox field type, and the input
+always remains manually editable.
+
 ### Field options
 
+A field does not need callbacks. To load one persisted value, provide just an
+`on_get`:
+
 ```c
+static const char *load_name(void) {
+    return "Device";
+}
+
+static const prsl_field_opts_t name_opts = {
+    .on_get = load_name,
+    .help   = "Device name",
+};
+
+prsl_add_field(PRSL_TEXT, "system", "name", "Name", &name_opts);
+```
+
+To validate and accept changes, add an `on_set`. It receives a typed
+`prsl_val_t` and writes an accepted value back with `prsl_set_val`; mark dirty
+when the applied value differs from what is persisted:
+
+```c
+static esp_err_t on_name_change(const char *group_id, const char *key,
+                                const prsl_val_t *value) {
+    (void)group_id; (void)key;
+    if (value->kind != PRSL_VAL_STRING || !value->u.str) return ESP_ERR_INVALID_ARG;
+    prsl_set_val("system.name", value);
+    prsl_set_dirty(true);
+    return ESP_OK;
+}
+```
+
+Add it to the options struct; the same struct can carry browser validation
+hints through `attrs`:
+
+```c
+static const prsl_field_opts_t editable_name_opts = {
+    .on_get = load_name,
+    .on_set = on_name_change,
+    .help   = "Device name",
+    .attrs  = "{'maxlength':32,'placeholder':'Device'}",
+};
+prsl_add_field(PRSL_TEXT, "system", "name", "Name", &editable_name_opts);
+```
+
+For read-only telemetry, set `is_status` and register the field in a status
+group:
+
+```c
+static const prsl_field_opts_t uptime_opts = { .is_status = true };
+prsl_add_field(PRSL_TEXT, "system", "uptime", "Uptime", &uptime_opts);
+```
+
+The complete `prsl_field_opts_t` definition and the shared callback/value types
+follow. `prsl_get_cb_t` returns a persisted string, `prsl_set_cb_t` handles a
+typed change, and `prsl_val_t` carries the value passed to `on_set`.
+
+```c
+/** @brief Type tag for a prsl_val_t value. */
+typedef enum {
+    PRSL_VAL_STRING,
+    PRSL_VAL_NUMBER,
+    PRSL_VAL_BOOL,
+    PRSL_VAL_NULL
+} prsl_val_kind_t;
+
+/** @brief Discriminated value passed to on_set and prsl_set_val. */
 typedef struct {
     prsl_val_kind_t kind;
     union {
@@ -200,10 +336,14 @@ typedef struct {
     } u;
 } prsl_val_t;
 
+/** @brief Load a persisted string value; NULL means the type default. */
 typedef const char *(*prsl_get_cb_t)(void);
+
+/** @brief Validate/accept a typed value change; return ESP_OK to accept. */
 typedef esp_err_t (*prsl_set_cb_t)(const char *group_id, const char *key,
                                    const prsl_val_t *value);
 
+/** @brief Per-field callbacks, status flag, help text, and HTML attrs. */
 typedef struct {
     bool           is_status;
     prsl_get_cb_t  on_get;
@@ -217,7 +357,7 @@ typedef struct {
 |---|---|
 | `is_status` | `true` renders a read-only status field; default `false`. |
 | `on_get` | Called once per field at init (and by `prsl_reset`) to load a persisted string value. `NULL` starts empty; for `PRSL_CHECKBOX`, `NULL` means indeterminate. |
-| `on_set` | Called on value changes and on Save with a typed `prsl_val_t`. `NULL` auto-accepts. The callback owns persistence: accept by writing back with `prsl_set_val`/`prsl_set_*` (possibly after transforming), or write nothing to discard. Return anything other than `ESP_OK` to reject. |
+| `on_set` | Called on value changes and on Save with a typed `prsl_val_t`. `NULL` auto-accepts. The callback decides whether to accept or transform the change: accept by writing back with `prsl_set_val`/`prsl_set_*`, or write nothing to discard. Return anything other than `ESP_OK` to reject. Persistence happens in `on_save`. |
 | `help` | Helper text shown below the field; `NULL` means none. |
 | `attrs` | JSON string of extra HTML attributes; see [Attrs format](#attrs-format). |
 
@@ -242,13 +382,24 @@ rendered control.
 ```
 
 Supported attributes include `required`, `min`, `max`, `maxlength`,
-`minlength`, `pattern`, `step`, `placeholder`, and `autocomplete`. These are
-browser validation/presentation hints, not security boundaries; validate
-untrusted values on the device.
+`minlength`, `pattern`, `step`, `placeholder`, and `autocomplete`. They are
+applied to rendered input/select/textarea/file controls; radio groups
+currently do not apply `attrs` to their inputs. These are browser
+validation/presentation hints, not security boundaries; validate untrusted
+values on the device.
 
 ### Simple fields
 
 ```c
+/**
+ * @brief Register a simple field with no initial option list.
+ * @param type     Field type from prsl_type_t.
+ * @param group_id Existing group id.
+ * @param key      Unique field/button key within the group; no dots.
+ * @param label    Display label.
+ * @param opts     Per-field options, or NULL.
+ * @return ESP_OK on success.
+ */
 esp_err_t prsl_add_field(prsl_type_t type, const char *group_id, const char *key,
                          const char *label, const prsl_field_opts_t *opts);
 ```
@@ -282,6 +433,12 @@ prsl_add_field(PRSL_TEXT, "system", "uptime", "Uptime", &status_opts);
 ### Select and radio fields
 
 ```c
+/**
+ * @brief Register a field with an initial borrowed option list.
+ * Options apply to select/radio (settings or status) and editable text
+ * suggestions. Values must be unique; invalid options return
+ * ESP_ERR_INVALID_ARG without adding the field.
+ */
 esp_err_t prsl_add_field_opts(prsl_type_t type, const char *group_id,
                               const char *key, const char *label,
                               const char *options[][2], int option_count,
@@ -311,8 +468,8 @@ prsl_add_field_opts(PRSL_SELECT, "wifi", "mode", "Wi-Fi Mode",
     mode_opts, 3, &mode_field_opts);
 
 static const char *role_opts[][2] = {
-    {"master", "Master"},
-    {"slave",  "Slave"},
+    {"client", "Client"},
+    {"server", "Server"},
 };
 prsl_add_field_opts(PRSL_RADIO, "cluster", "role", "Role",
     role_opts, 2, NULL);
@@ -321,6 +478,12 @@ prsl_add_field_opts(PRSL_RADIO, "cluster", "role", "Role",
 ### Replaceable options and text suggestions
 
 ```c
+/**
+ * @brief Replace a field's option list with store-owned copies.
+ * Supported for select/radio and editable text fields; NULL/0 clears.
+ * Invalid or duplicate updates leave the previous list intact.
+ * @return ESP_OK on success, ESP_ERR_INVALID_ARG/NOT_FOUND/NO_MEM on failure.
+ */
 esp_err_t prsl_set_field_options(const char *group_id, const char *key,
                                  const char *options[][2], int option_count);
 ```
@@ -357,9 +520,7 @@ prsl_set_field_options("wifi", "ssid", NULL, 0);
 A text field may also be registered with an initial suggestion list using
 `prsl_add_field_opts`; see [Select and radio fields](#select-and-radio-fields).
 
----
-
-## File Upload
+### File Upload
 
 A file field streams a selected file to a firmware callback in chunks.
 Parasol owns transport, limits, and browser UI; firmware owns storage,
@@ -367,6 +528,7 @@ content validation, commit/rollback, and dirty semantics. File fields are
 settings-only and their value is a read-only **file label** string.
 
 ```c
+/** @brief Lifecycle event delivered to an upload callback. */
 typedef enum {
     PRSL_UPLOAD_META,   /* metadata only, once before any CHUNK */
     PRSL_UPLOAD_CHUNK,  /* data bytes; zero or more */
@@ -374,6 +536,7 @@ typedef enum {
     PRSL_UPLOAD_ABORT   /* client gone / timeout / prsl_stop; cleanup */
 } prsl_upload_event_t;
 
+/** @brief One upload callback event and its metadata/data pointers. */
 typedef struct {
     prsl_upload_event_t event;
     const char *group_id;
@@ -389,8 +552,10 @@ typedef struct {
     int status;
 } prsl_upload_t;
 
+/** @brief Handle upload events; runs in AsyncTCP and must return promptly. */
 typedef esp_err_t (*prsl_upload_cb_t)(prsl_upload_t *u);
 
+/** @brief Per-file-field callbacks, metadata, limits, and presentation. */
 typedef struct {
     prsl_get_cb_t    on_get;
     prsl_upload_cb_t on_upload;
@@ -401,37 +566,91 @@ typedef struct {
     const char      *attrs;
 } prsl_file_opts_t;
 
+/**
+ * @brief Register a file field; on_upload is required.
+ * @return ESP_OK on success, ESP_ERR_INVALID_ARG/NOT_FOUND/INVALID_STATE/NO_MEM.
+ */
 esp_err_t prsl_add_file_field(const char *group_id, const char *key,
                               const char *label, const prsl_file_opts_t *opts);
+
+/** @brief Return true while any upload is active. */
 bool prsl_is_uploading(void);
 ```
 
-`on_upload` is required; `opts->on_get` loads the current file label like any
-other field value. `max_size == 0` means no limit; empty files are always
-rejected. `idle_timeout_ms == 0` uses the 30,000 ms default and is device-only
-(never sent to the browser). `accept` is an advisory HTML picker filter, not a
-security boundary; content checks belong in `on_upload`. `attrs` is
-presentation-only; keep `accept`/`max_size`/`idle_timeout_ms` in their typed
-fields. `prsl_add_field(PRSL_FILE, ...)` returns `ESP_ERR_INVALID_ARG`; always
-use `prsl_add_file_field`.
+`prsl_file_opts_t` fields:
 
-The callback runs in the AsyncTCP task and must return promptly (a blocking
-callback also blocks teardown). `META` is metadata-only, `CHUNK` may occur zero
-or more times, then `END` or `ABORT`. `data` is valid only during `CHUNK`;
-`name`, `size`, and `mime` are valid on every event. Returning non-`ESP_OK`
-from `META`/`CHUNK`/`END` rejects the upload; write a reason to `u->err` and
-optionally set `u->status` (clamped 400–599; defaults 400 for META/CHUNK and
-500 for END). `ABORT` is guaranteed exactly once for every upload that reached
-`META`, unless `END` succeeded, and is the cleanup signal; its return/status
-are ignored.
+| Field | Description |
+|---|---|
+| `on_get` | Optional loader for the current file label, like any other field value. |
+| `on_upload` | Required upload callback; receives events in AsyncTCP and must return promptly. |
+| `accept` | Optional file policy filter (extensions/MIME types). The device enforces it against the declared filename/MIME (`415`), but metadata is client-supplied, so it is not a content or security guarantee; validate actual content in `on_upload`. |
+| `max_size` | Device-enforced byte limit; `0` means no limit. Empty files are always rejected. |
+| `idle_timeout_ms` | Inactivity timeout; `0` uses the 30,000 ms default. Device-only and never sent to the browser. |
+| `help` | Optional help text shown below the control. |
+| `attrs` | Optional extra HTML input attributes as JSON (same format as [Attrs format](#attrs-format)); presentation-only. |
 
-The uploaded name must be a non-empty basename, at most 127 bytes after URL
-decoding, with no `/`, `\`, control characters, `.` or `..`. The browser
-preflight is advisory and the device re-checks all names, sizes, and limits.
-The HTTP endpoints and status codes are documented in
-[`WS_PROTOCOL.md`](WS_PROTOCOL.md); see
-[`examples/upload/main.c`](examples/upload/main.c) for a complete example and
-[the behavior reference](docs/reference/behavior.md) for teardown/upload
+Keep `accept`, `max_size`, and `idle_timeout_ms` in their typed fields rather
+than smuggling them through `attrs`. `prsl_add_field(PRSL_FILE, ...)` returns
+`ESP_ERR_INVALID_ARG`; always use `prsl_add_file_field`.
+
+The callback lifecycle:
+
+- Runs in the AsyncTCP task; return promptly (a blocking callback also blocks
+  teardown).
+- `META` is metadata-only; `CHUNK` may occur zero or more times; then `END` or
+  `ABORT`.
+- `data` is valid only during `CHUNK`; `name`, `size`, and `mime` are valid on
+  every event.
+- Returning non-`ESP_OK` from `META`/`CHUNK`/`END` rejects the upload. Write a
+  reason to `u->err` and optionally set `u->status` (clamped 400–599; defaults
+  400 for `META`/`CHUNK` and 500 for `END`).
+- `ABORT` is the cleanup signal: it fires exactly once for every upload that
+  reached `META`, unless `END` succeeded. Its return value and status are
+  ignored.
+
+```text
+        +---------+
+        |  META   |  metadata once (name, size, mime)
+        +---------+
+             |
+             |  reject / transport drop / timeout / stop
+             +----------------------------+
+             v                            |
+        +---------+                       |
+        | CHUNK*  |  zero or more chunks  |
+        +---------+                       |
+             |                            |
+             |  reject / transport drop / timeout / stop
+             +----------------------------+
+             v                            |
+        +---------+                       |
+        |  END    |  commit here          |
+        +---------+                       |
+             |                            v
+             | error/reject        +---------+
+             +-------------------->|  ABORT  |  cleanup once
+             |                     +---------+
+             v
+        +---------+
+        | ESP_OK  |
+        +---------+
+             |
+             v
+         complete
+        (no ABORT)
+```
+
+Uploaded names and transport rules:
+
+- The uploaded name must be a non-empty basename, at most 127 bytes after URL
+  decoding, with no `/`, `\`, control characters, `.` or `..`.
+- The browser preflight is advisory; the device re-checks all names, sizes,
+  and limits.
+- HTTP endpoints and status codes are documented in
+  [`WS_PROTOCOL.md`](WS_PROTOCOL.md).
+
+See [`examples/upload/main.c`](examples/upload/main.c) for a complete example
+and [the behavior reference](docs/reference/behavior.md) for teardown/upload
 interactions.
 
 `prsl_is_uploading()` returns true while any upload is active. Save, Reset,
@@ -444,22 +663,26 @@ check this and stay disabled.
 ## Buttons
 
 A button is a one-shot, server-owned control attached to a group. It has no
-value and never participates in value apply, dirty state, Save, Reset, status,
-or sync. Buttons and fields share registration order within a group, so a
-button may appear between fields without a position argument. A group may
-contain only buttons and still render.
+value and never participates in value apply, dirty state, Save, Reset, or
+status. Buttons do appear in full settings snapshots and `action:"sync"`
+replies, and runtime changes use `type:"button"` patches. Buttons and fields
+share registration order within a group, so a button may appear between fields
+without a position argument. A group may contain only buttons and still render.
 
 ### Registration
 
 ```c
+/** @brief Supported button appearance variants. */
 typedef enum {
     PRSL_BUTTON_PRIMARY = 0,
     PRSL_BUTTON_SECONDARY,
     PRSL_BUTTON_CONTRAST
 } prsl_button_variant_t;
 
+/** @brief Handle a button press; return ESP_OK when work has started. */
 typedef esp_err_t (*prsl_button_cb_t)(void);
 
+/** @brief Per-button registration options. */
 typedef struct {
     prsl_button_cb_t on_press;
     const char *help;
@@ -468,6 +691,11 @@ typedef struct {
     bool disabled;
 } prsl_button_opts_t;
 
+/**
+ * @brief Register a one-shot button in an existing group.
+ * The key is unique across fields and buttons; on_press is required.
+ * @return ESP_OK, ESP_ERR_INVALID_ARG/NOT_FOUND/INVALID_STATE/NO_MEM.
+ */
 esp_err_t prsl_add_button(const char *group_id, const char *key,
                           const char *label, const prsl_button_opts_t *opts);
 ```
@@ -485,6 +713,7 @@ must be registered before `prsl_init`.
 ### Runtime state
 
 ```c
+/** @brief Complete runtime button replacement state. */
 typedef struct {
     const char *label;
     const char *help;
@@ -493,6 +722,11 @@ typedef struct {
     bool enabled;
 } prsl_button_state_t;
 
+/**
+ * @brief Replace a button's label, help, appearance, and enabled state.
+ * Strings are copied; a successful change broadcasts a button patch.
+ * @return ESP_OK, ESP_ERR_INVALID_ARG/NOT_FOUND/NO_MEM.
+ */
 esp_err_t prsl_set_button(const char *group_id, const char *key,
                           const prsl_button_state_t *state);
 ```
@@ -513,20 +747,40 @@ Pressing a button sends `POST /api/button` with a JSON body
 must start work promptly rather than blocking for long operations. Return
 `ESP_OK` when the action has started; any other result rejects the request
 with `500 Button failed`. Invalid requests return `400`, unknown buttons `404`,
-and disabled or currently executing buttons `409 Button unavailable`. A
-second tab or raw client therefore cannot start a duplicate scan/action just
-because its page still shows the button as enabled.
+and disabled or currently executing buttons `409 Button unavailable`.
+
+The device owns button availability: `prsl_set_button` sets the store's
+enabled/disabled state, and the device enforces it. Pressing a disabled or
+currently executing button returns `409 Button unavailable`, even if a stale
+or modified page displays it differently. The browser's disabled attribute is
+only a view of that state; it cannot grant or remove permission, and
+`enabled: true` is not authorisation. A raw client or another tab can send
+`POST /api/button` at any time, so firmware must enforce its own business
+rules and asynchronous-work availability in the handler/state machine.
+
+Firmware must keep both sides in parallel: guard the handler/state machine
+against duplicate or unavailable work, and call `prsl_set_button` whenever
+availability changes. The built-in per-button `running` guard covers only the
+synchronous handler call; for work that continues asynchronously, disable the
+button explicitly before returning and re-enable it when the work finishes.
 
 The page waits for pending field applies to settle before invoking a button
 that may read them. A handler can read the current applied values, including
-unsaved values, through the normal getters; pressing a button does not save or
-clear dirty by default. Report later progress/failure through
-`prsl_set_button`, option updates, or `prsl_message`. A custom handler that
-chooses to persist values must reuse the normal validation/persistence path,
-settle pending values, and clear dirty only after all dirty values were saved
-(see [the behavior reference](docs/reference/behavior.md)). Buttons are
-independent of uploads; check `prsl_is_uploading()` if the application needs
-to disable one during an upload.
+unsaved values, through the normal getters; pressing a button does not save
+them or clear dirty. Buttons never make fields persistent or reload them on
+their own: use the normal Save and Reset flow (`on_save`/`on_reset`) for that.
+Report later progress/failure through `prsl_set_button`, option updates, or
+`prsl_message`.
+
+If an application deliberately makes a button persist values (for example a
+“save and restart” action), it takes responsibility for matching Parasol's
+data model: reuse the normal validation and persistence path, settle pending
+values, clear dirty only after every dirty value was saved, and leave dirty set
+on failure or partial saving. Prefer the normal Save control unless a custom
+path is clearly needed; see
+[the behavior reference](docs/reference/behavior.md). Buttons are independent
+of uploads; check `prsl_is_uploading()` if the application needs to disable
+one during an upload.
 
 ---
 
@@ -544,15 +798,19 @@ Callback definitions live with the feature they belong to:
 ### Save
 
 ```c
+/** @brief Persist current applied values; ESP_OK clears dirty and pushes. */
 typedef esp_err_t (*prsl_save_cb_t)(void);
 ```
 
-Registered with `prsl_init`; called by the Save action after all field
-`on_set` callbacks have accepted their values. Read current applied values
-with `prsl_get*` and persist them. The store is locked during execution.
-Return `ESP_OK` to persist successfully: Parasol clears dirty, pushes the
-settings update, and returns `200`. Any other result returns `500 Save failed`
-and leaves dirty set.
+Registered with `prsl_init`; called by the Save action after every field
+included in the Save request body has been accepted by its `on_set` callback.
+Read current applied values with `prsl_get*` and persist them. The store is
+locked during execution. Return `ESP_OK` to persist successfully: Parasol
+clears dirty, pushes the settings update, and returns `200`. Any other result
+returns `500 Save failed` and leaves dirty set. If an `on_set` rejects a field
+in the Save body, `on_save` is not called and Save returns `400` with
+`on_set rejected group.key`. Fields omitted from a partial Save body do not
+have `on_set` called.
 
 ```c
 static esp_err_t save_to_nvs(void) {
@@ -571,15 +829,18 @@ static esp_err_t save_to_nvs(void) {
 ### Reset
 
 ```c
+/** @brief Reload persisted values into the applied store for Reset. */
 typedef esp_err_t (*prsl_reset_cb_t)(void);
 ```
 
 Optional callback passed to `prsl_init`; called by the Reset action. Reload
 persisted values into the applied store using `prsl_set_*` (or
 `prsl_set_val`). Return `ESP_OK` on success: Parasol clears dirty, pushes the
-settings update, and returns `200`; failure returns `500 Reset failed`.
-`prsl_reset()` is a separate library function that calls each field's
-`on_get` callback directly and does not invoke this callback.
+settings update, and returns `200`; failure returns `500 Reset failed`. The
+Reset control is shown when this callback is registered and the form is dirty
+(or `always_show_save` is enabled). `prsl_reset()` is a separate library
+function that calls each field's `on_get` callback directly and does not
+invoke this callback.
 
 ```c
 static esp_err_t on_reset(void) {
@@ -596,6 +857,7 @@ static esp_err_t on_reset(void) {
 ### Reboot
 
 ```c
+/** @brief Perform cleanup and restart the device for Reboot. */
 typedef esp_err_t (*prsl_reboot_cb_t)(void);
 ```
 
@@ -613,11 +875,22 @@ or `prsl_broadcast_status()` after batch updates. `prsl_set_val` stores a
 typed value as-is and is the usual accept one-liner inside `on_set`.
 
 ```c
+/** @brief Set a string field value without broadcasting. */
 esp_err_t prsl_set_str(const char *path, const char *value);
+
+/** @brief Set an integer field value without broadcasting. */
 esp_err_t prsl_set_int(const char *path, int value);
+
+/** @brief Set a float field value without broadcasting. */
 esp_err_t prsl_set_float(const char *path, float value);
+
+/** @brief Set a boolean field value without broadcasting. */
 esp_err_t prsl_set_bool(const char *path, bool value);
+
+/** @brief Set a field to JSON null without broadcasting. */
 esp_err_t prsl_set_null(const char *path);
+
+/** @brief Store a typed prsl_val_t as-is; does not broadcast or set dirty. */
 esp_err_t prsl_set_val(const char *path, const prsl_val_t *value);
 ```
 
@@ -628,9 +901,16 @@ Use the strict typed getters for numbers and booleans. They return
 `prsl_get_int`) numbers outside `int` range; they do not parse strings.
 
 ```c
+/** @brief Get a string field; pointer valid until the next prsl_get call. */
 const char *prsl_get(const char *path);
+
+/** @brief Read a number field as int; fails outside int range. */
 esp_err_t prsl_get_int(const char *path, int *out);
+
+/** @brief Read a number field as float. */
 esp_err_t prsl_get_float(const char *path, float *out);
+
+/** @brief Read a boolean field. */
 esp_err_t prsl_get_bool(const char *path, bool *out);
 ```
 
@@ -643,7 +923,10 @@ application owns dirty semantics and decides when to push; see
 ## Push and broadcast
 
 ```c
+/** @brief Push the full settings snapshot to all connected clients. */
 esp_err_t prsl_push(void);
+
+/** @brief Broadcast only is_status fields to connected clients. */
 esp_err_t prsl_broadcast_status(void);
 ```
 
@@ -653,7 +936,17 @@ broadcasts a settings payload to every connected WebSocket client.
 Both return `ESP_OK` after attempting to send.
 
 ```c
+/** @brief Severity for prsl_message(). */
+typedef enum {
+    PRSL_MSG_INFO,
+    PRSL_MSG_WARNING,
+    PRSL_MSG_ERROR
+} prsl_msg_level_t;
+
+/** @brief Broadcast a transient user-facing message; max PRSL_MSG_MAX bytes. */
 esp_err_t prsl_message(prsl_msg_level_t level, const char *message);
+
+/** @brief Close every connected WebSocket client. */
 esp_err_t prsl_disconnect_clients(void);
 ```
 
@@ -675,7 +968,10 @@ wire format is unchanged and clients reconnect.
 ## Dirty state
 
 ```c
+/** @brief Set the developer-owned dirty flag. */
 void prsl_set_dirty(bool dirty);
+
+/** @brief Return whether unsaved changes are marked dirty. */
 bool prsl_is_dirty(void);
 ```
 

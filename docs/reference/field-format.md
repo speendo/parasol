@@ -44,11 +44,11 @@ entries is in [`API_REFERENCE.md`](../../API_REFERENCE.md).
 |---|---|---|---|
 | `text` | `<input type="text">` | yes | settings, status |
 | `number` | `<input type="number">` | yes | settings, status |
-| `password` | `<input type="password">` | yes | settings only |
-| `email` | `<input type="email">` | yes | settings only |
-| `tel` | `<input type="tel">` | yes | settings only |
-| `url` | `<input type="url">` | yes | settings only |
-| `color` | `<input type="color">` | yes | settings only |
+| `password` | `<input type="password">` | yes | settings, status (disabled) |
+| `email` | `<input type="email">` | yes | settings, status (disabled) |
+| `tel` | `<input type="tel">` | yes | settings, status (disabled) |
+| `url` | `<input type="url">` | yes | settings, status (disabled) |
+| `color` | `<input type="color">` | yes | settings, status (disabled) |
 | `textarea` | `<textarea>` | yes | settings, status (disabled in status) |
 | `select` | `<select>` | yes | settings, status |
 | `switch` | `<input type="checkbox" role="switch">` | yes | settings, status |
@@ -62,6 +62,9 @@ entries is in [`API_REFERENCE.md`](../../API_REFERENCE.md).
 WebSocket status pushes; user interaction is blocked. Status groups do not
 contain buttons.
 
+**Text suggestions:** a `text` field with an `options` list renders as an
+editable input with a suggestion dropdown; there is no separate wire type.
+
 **File fields** are settings-only. The browser renders them read-only and never
 sends their value in an apply or save body; the value is a developer-defined
 file label updated only server-side.
@@ -72,9 +75,10 @@ file label updated only server-side.
 
 A button is `["button", label, opts]` in a settings group, in the same ordered
 sequence as fields. Its opts use the button keys below. A button has no
-`value`, never participates in dirty/Save/Reset/apply/sync, and is not sent in
-status. Runtime changes arrive as a `type:"button"` patch carrying a complete
-replacement entry; see [`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
+`value`, never participates in dirty/Save/Reset or value apply, and is not sent
+in status. It is included in full settings and sync snapshots, and runtime
+changes arrive as a `type:"button"` patch carrying a complete replacement
+entry; see [`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
 
 ```json
 {
@@ -101,9 +105,9 @@ replacement entry; see [`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
 |---|---|---|---|
 | `value` | any | all fields | Current value (type-coerced by the client). For `file`: the read-only label. |
 | `options` | `[["value","Label"],...]` | select, radio, text | Allowed options or text suggestions as `[value, label]` pairs. Text suggestions apply only to editable settings fields. |
-| `accept` | string | file | HTML file-input filter (extensions and/or MIME types). A UI/policy hint, not security. Omitted when unset. |
+| `accept` | string | file | File policy filter (extensions and/or MIME types) enforced by the device against declared metadata (`415`). Not a content or security guarantee. Omitted when unset. |
 | `max_size` | number | file | Device-enforced byte limit. `0` = no limit. Omitted when unset. |
-| `attrs` | object | fields | HTML attributes e.g. `{min, max, step, maxlength, placeholder}`. |
+| `attrs` | object | fields | HTML attributes e.g. `{min, max, step, maxlength, placeholder}`; radio groups currently ignore `attrs`. |
 | `help` | string | all | Helper text shown below the control. |
 
 `idle_timeout_ms` is a device-only file option: it is never sent on the wire
@@ -124,35 +128,38 @@ they are typed and must not be smuggled through `attrs`.
 
 ## Settings Payload
 
-Settings messages carry a top-level `_meta` object with `dirty`, `show_reset`,
-`show_reboot`, and `uploading`. This is the only meta container; there are no
-top-level meta keys. Full envelope rules and patches are in
-[`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
+Settings messages use the envelope `{"type":"settings","_meta":{...},"data":{...}}`.
+`_meta` carries `dirty`, `show_reset`, `show_reboot`, and `uploading`. This is
+the only meta container; there are no top-level meta keys. Full envelope rules
+and patches are in [`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
 
 ```json
 {
+  "type": "settings",
   "_meta": {"dirty": false, "show_reset": true, "show_reboot": true, "uploading": false},
-  "wifi": {
-    "label": "Wi-Fi",
-    "ssid": ["text", "SSID", {
-      "value": "MyNetwork",
-      "options": [["MyNetwork", "MyNetwork"], ["CafeGuest", "CafeGuest (-67 dBm)"]],
-      "help": "Wi-Fi network name"
-    }],
-    "scan": ["button", "Scan", {"enabled": true, "help": "Find nearby 2.4 GHz networks"}],
-    "password": ["password", "Password", {"value": "", "attrs": {"maxlength": 64}}],
-    "mode": ["select", "Mode", {
-      "value": "station",
-      "options": [["station","Station"],["ap","Access Point"]]
-    }]
-  },
-  "gpio": {
-    "pin": ["number", "Pin Number", {"attrs": {"min": 0, "max": 39}, "value": 2, "help": "GPIO pin number"}],
-    "direction": ["select", "Direction", {"options": [["input","Input"],["output","Output"]], "value": "output"}],
-    "pull": ["radio", "Pull Resistor", {"options": [["none","None"],["up","Pull Up"],["down","Pull Down"]], "value": "none"}],
-    "enabled": ["switch", "GPIO Enabled", {"value": true, "help": "Enable this GPIO pin"}],
-    "inverted": ["switch", "Inverted", {"value": false, "help": "Invert GPIO signal level"}],
-    "initial": ["select", "Initial State", {"options": [["low","Low"],["high","High"]], "value": "low"}]
+  "data": {
+    "wifi": {
+      "label": "Wi-Fi",
+      "ssid": ["text", "SSID", {
+        "value": "MyNetwork",
+        "options": [["MyNetwork", "MyNetwork"], ["CafeGuest", "CafeGuest (-67 dBm)"]],
+        "help": "Wi-Fi network name"
+      }],
+      "scan": ["button", "Scan", {"enabled": true, "help": "Find nearby 2.4 GHz networks"}],
+      "password": ["password", "Password", {"value": "", "attrs": {"maxlength": 64}}],
+      "mode": ["select", "Mode", {
+        "value": "station",
+        "options": [["station","Station"],["ap","Access Point"]]
+      }]
+    },
+    "gpio": {
+      "pin": ["number", "Pin Number", {"attrs": {"min": 0, "max": 39}, "value": 2, "help": "GPIO pin number"}],
+      "direction": ["select", "Direction", {"options": [["input","Input"],["output","Output"]], "value": "output"}],
+      "pull": ["radio", "Pull Resistor", {"options": [["none","None"],["up","Pull Up"],["down","Pull Down"]], "value": "none"}],
+      "enabled": ["switch", "GPIO Enabled", {"value": true, "help": "Enable this GPIO pin"}],
+      "inverted": ["switch", "Inverted", {"value": false, "help": "Invert GPIO signal level"}],
+      "initial": ["select", "Initial State", {"options": [["low","Low"],["high","High"]], "value": "low"}]
+    }
   }
 }
 ```
@@ -161,6 +168,8 @@ top-level meta keys. Full envelope rules and patches are in
 Groups may contain only buttons; they still render in the settings layout.
 
 ### File field example
+
+Within the settings `data` object, a file field looks like:
 
 ```json
 {
@@ -215,8 +224,10 @@ disabled; the device value is authoritative.
 
 ## Partial and Runtime Updates
 
-Settings and status support partial value payloads: only changed fields are
-sent and the client updates matching controls by key.
+Client-to-server `action:"apply"` payloads are partial: only changed fields
+are sent. Device broadcasts are full settings or status snapshots, while the
+browser also accepts partial settings/status payloads and merges matching
+fields by key. A partial `data` excerpt looks like:
 
 ```json
 {"wifi": {"ssid": ["text", "SSID", {"value": "NewNetwork"}]}}

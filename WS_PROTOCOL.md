@@ -118,8 +118,9 @@ have no `value`. Full entry and opts definitions are in
   Drives the Save button (unless `always_show_save` is configured).
 - `show_reset`: true when an `on_reset` callback was registered.
 - `show_reboot`: true when an `on_reboot` callback was registered.
-- `uploading`: device-global; true from an upload's `META` until its
-  `END`/`ABORT`, present in every settings payload even with no file fields.
+- `uploading`: device-global; true while an upload is active (set before the
+  `META` callback and cleared after the `END`/`ABORT` callback completes),
+  present in every settings payload even with no file fields.
 
 `_meta` never appears in status payloads or messages. See
 [`docs/reference/behavior.md`](docs/reference/behavior.md) for the ownership
@@ -232,7 +233,7 @@ stored, carries no `i`, no `_meta`, and no ack.
 ```
 
 `level` is `"info"`, `"warning"`, or `"error"`; an unknown level renders as
-INFO. The browser prefixes `ℹ️` / `⚠️` / `✖️`, colors WARNING amber and ERROR
+INFO. The browser prefixes `ℹ️` / `⚠️` / `❌`, colors WARNING amber and ERROR
 red, and offers a dismiss button. The status bar is a polite live region
 (`role="status"`). Protocol failures use this frame for invalid JSON, a
 missing/non-numeric apply `i`, invalid `data`, and a `sync` without a numeric
@@ -339,9 +340,12 @@ timeout after which `recovering` is cleared and typed values are left unsent.
 A store that omits a recovering key from the sync reply is covered by the sync
 timeout. A too-small timeout is reconciled by the ladder: a change that landed
 is silently adopted when the sync or broadcast arrives, a transformed one can
-show the conflict prompt, and Load/Keep appears only if the widget was left at
-the old AV. The full client design is in
-[`docs/superpowers/specs/2026-11-11-client-ack-correlation-design.md`](docs/superpowers/specs/2026-11-11-client-ack-correlation-design.md).
+show the conflict prompt, and the server-change dialog (Apply server / Keep
+mine) appears only if the widget was left at the old AV. The recovery design
+is in
+[`docs/superpowers/specs/2026-11-11-client-ack-correlation-design.md`](docs/superpowers/specs/2026-11-11-client-ack-correlation-design.md),
+with the current dialog behavior in
+[`docs/superpowers/specs/2026-12-17-message-row-and-change-dialog-design.md`](docs/superpowers/specs/2026-12-17-message-row-and-change-dialog-design.md).
 
 ---
 
@@ -372,9 +376,9 @@ and another upload return `409 Upload in progress`.
 - `409 Button unavailable` — button is disabled or already executing;
 - `500 Button failed` — handler returned an error.
 
-The upload endpoints require `Content-Length` (chunked body returns `411`);
-device-side checks cover field existence (`404`), name/format (`400`),
-size/accept limits (`413`/`415`), and one upload at a time (`409`). The
+The `PUT` upload stream endpoint requires `Content-Length` (a chunked body
+returns `411`); device-side checks cover field existence (`404`), name/format
+(`400`), size/accept limits (`413`/`415`), and one upload at a time (`409`). The
 file-callback C API and upload lifecycle are in
 [`API_REFERENCE.md`](API_REFERENCE.md#file-upload), and field/opts shapes are
 in [`docs/reference/field-format.md`](docs/reference/field-format.md).

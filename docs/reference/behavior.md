@@ -66,31 +66,43 @@ dirty with `prsl_set_dirty(true)` — normally inside `on_set` whenever an
 accepted value differs from storage — and Parasol clears it after a successful
 Save or Reset (and while `prsl_reset` reloads values). The browser shows Save
 when dirty is true, unless `always_show_save` is enabled in build-time
-configuration. If firmware never marks dirty, Save never appears.
+configuration. If firmware never marks dirty, Save never appears unless
+`always_show_save` is enabled.
 
-Save runs after all field `on_set` callbacks accept the current values. The
-`on_save` callback reads the applied values (for example with `prsl_get` or
-typed getters) and persists them. On `ESP_OK`, Parasol clears dirty and pushes
-the settings update. On failure, dirty remains set and the browser receives a
-failure response. Save does not automatically apply pending browser drafts:
-the browser settles/queues applicable edits through the normal apply path.
+When Save is pressed, the browser sends the pending edits in the Save body
+(or the serialized settings when dirty has no pending diff). The device runs
+each included field's `on_set` callback and then calls `on_save` only if all
+body fields were accepted. The `on_save` callback reads the applied values
+(for example with `prsl_get` or typed getters) and persists them. On `ESP_OK`,
+Parasol clears dirty and pushes the settings update. On failure, dirty remains
+set and the browser receives `500 Save failed`. If an `on_set` rejects a field
+in the Save body, `on_save` is not called and Save returns `400` with
+`on_set rejected group.key`. Fields omitted from a partial Save body do not
+have `on_set` called.
 
 Reset has two distinct entry points:
 
 - The Reset action calls the registered `on_reset` callback, which reloads
   persisted values into the applied store with `prsl_set_*`. On success,
-  Parasol clears dirty and pushes the update. If no `on_reset` callback was
-  registered, Reset is hidden.
-- `prsl_reset()` re-runs each field's `on_get` callback, replaces the applied
-  values, pushes the settings payload, and clears dirty. It does not call
-  `on_reset`.
+  Parasol clears dirty and pushes the update. The Reset button is shown when
+  `on_reset` is registered and the form is dirty (or `always_show_save` is
+  enabled).
+- `prsl_reset()` is a firmware-initiated helper: it re-runs each field's
+  `on_get` callback (including status fields), replaces the applied values,
+  clears dirty, and pushes the settings payload. Fields without `on_get`
+  become `null`, and updated status values are not broadcast until
+  `prsl_broadcast_status()` is called. It does not call `on_reset`. Use it for
+  reloads initiated by firmware, not for the user Reset button; use `on_reset`
+  (or specific `prsl_set_*` updates) when the application needs to choose which
+  values change or preserve live status.
 
 Reboot calls the optional `on_reboot` callback after confirmation. Normally the
 callback cleans up and calls `esp_restart()`; `prsl_stop()` is not required for
 a reboot.
 
-If an application button needs to persist values itself (for example a “save
-and restart” action), prefer the normal Save action. A custom save handler is
+Buttons themselves never persist or reload values. If an application button
+needs to persist values itself (for example a “save and restart” action),
+prefer the normal Save/Reset flow instead. A custom handler that does this is
 responsible for settling pending applies, reusing the normal validation and
 persistence path, clearing dirty only after every dirty value was saved, and
 leaving dirty set on failure or partial saving.
@@ -100,11 +112,21 @@ leaving dirty set on failure or partial saving.
 ## Buttons and replaceable options
 
 Buttons are one-shot actions, not settings. They have no value and never enter
-dirty tracking, Save, Reset, apply/sync, value updates, or status. Their
-registration order interleaves with fields in the group snapshot. The page
-renders and updates them in place, and the device enforces availability:
-unknown buttons return `404`, disabled or currently executing buttons return
-`409 Button unavailable` even if another tab still shows them as enabled.
+dirty tracking, Save, Reset, value apply, or status. They are included in full
+settings and `action:"sync"` snapshots and updated through `type:"button"`
+patches. Their registration order interleaves with fields in the group
+snapshot.
+
+The device owns button availability: `prsl_set_button` sets the store's
+enabled/disabled state, and the device enforces it. Unknown buttons return
+`404`; disabled or currently executing buttons return `409 Button
+unavailable`, even if a stale or modified page shows them differently. The
+browser's disabled attribute is only a view of that state, and `enabled: true`
+is not authorisation. A raw client can send `POST /api/button` at any time, so
+firmware must enforce its business rules and asynchronous-work availability in
+the handler/state machine and call `prsl_set_button` in parallel so the UI
+reflects it. The built-in running guard covers only the synchronous handler
+call, not asynchronous work that continues afterward.
 
 A button handler starts work and returns promptly. Later progress or failure
 is reported through button state (`prsl_set_button`), option updates, or
@@ -138,19 +160,23 @@ broadcast a `type:"options"` patch when the WebSocket is running; see
 
 ## Tasking and teardown
 
-Field `on_get`/`on_set`, upload callbacks, Save/Reset/Reboot callbacks, and
-button `on_press` handlers run in the context of the HTTP/AsyncTCP request that
-invoked them. Keep them brief and non-blocking; long work belongs in the main
-loop or an application task, with progress reported through messages or
-runtime updates. Do not call `prsl_stop()` from any of those callbacks.
+`on_get` runs in the caller's task during `prsl_init`/`prsl_reset`. Field
+`on_set`, upload callbacks, Save/Reset/Reboot callbacks, and button `on_press`
+handlers run in the context of the HTTP/AsyncTCP request that invoked them.
+Keep callbacks brief and non-blocking; long work belongs in the main loop or
+an application task, with progress reported through messages or runtime
+updates. Do not call `prsl_stop()` from any library callback.
 
 `prsl_stop()` is a shutdown call from the main task at a quiet moment, never a
-reboot step. Once teardown starts, the stopping guard rejects new HTTP work
-with `503 Stopping`; the library closes WebSocket clients, removes the WS
-handler, stops the server, aborts any active upload exactly once, and frees
-the store. Callbacks must not assume the server or WebSocket remains alive
-during teardown. The AsyncWebServer object is caller-owned; call
-`server->reset()` before re-initializing on the same object.
+reboot step. It is useful when Parasol is only needed temporarily, such as a
+provisioning or setup mode right after power-up: stop it from the main loop
+once configuration is complete and continue without the web UI. Once teardown
+starts, the stopping guard rejects new HTTP work with `503 Stopping`; the
+library closes WebSocket clients, removes the WS handler, stops the server,
+aborts any active upload exactly once, and frees the store. Callbacks must not
+assume the server or WebSocket remains alive during teardown. The
+AsyncWebServer object is caller-owned; call `server->reset()` before
+re-initializing on the same object.
 
 ---
 

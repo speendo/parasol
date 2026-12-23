@@ -46,30 +46,70 @@ each part is there; copy the full file when you want the complete sketch.
 
 ## Step 1: Set up the server and headers
 
-The minimal includes are the Parasol header, the async web server, and any
-platform headers your callbacks use:
+The example includes the Parasol header, the async web server, and the platform
+headers its callbacks use:
 
 ```c
 #include "prsl.h"
 #include "ESPAsyncWebServer.h"
+#include "WiFi.h"
+#include "nvs_flash.h"
+#include <stdio.h>
+#include <string.h>
 ```
 
-Create the server once, initialize your board/network as needed, and keep it
-alive for the lifetime of Parasol. `prsl_init` takes a pointer to this server
-and wires the UI, WebSocket, upload, and button routes.
+A UI-only sketch needs only the first two headers. Create the server once,
+initialize your board/network as needed, and keep it alive for the lifetime of
+Parasol. `prsl_init` takes a pointer to this server and wires the HTTP routes
+and embedded assets; `prsl_start` creates the `/api/events` WebSocket endpoint
+and begins serving.
 
 ---
 
 ## Step 2: Load and validate values
 
 Parasol calls each field's `on_get` callback at init (and on `prsl_reset`) to
-load persisted values. `on_set` receives a typed `prsl_val_t` on every value
-change and on Save. The callback owns persistence:
+load persisted values. The example's loaders read NVS and return static
+buffers:
+
+```c
+static const char *load_ssid(void) {
+    nvs_handle_t h;
+    static char buf[64];
+    if (nvs_open("parasol", NVS_READONLY, &h) == ESP_OK) {
+        size_t len = sizeof(buf);
+        if (nvs_get_str(h, "wifi.ssid", buf, &len) == ESP_OK) {
+            nvs_close(h);
+            return buf;
+        }
+        nvs_close(h);
+    }
+    return "MyNetwork";
+}
+
+static const char *load_pass(void) {
+    nvs_handle_t h;
+    static char buf[64];
+    if (nvs_open("parasol", NVS_READONLY, &h) == ESP_OK) {
+        size_t len = sizeof(buf);
+        if (nvs_get_str(h, "wifi.pass", buf, &len) == ESP_OK) {
+            nvs_close(h);
+            return buf;
+        }
+        nvs_close(h);
+    }
+    return "";
+}
+```
+
+`on_set` receives a typed `prsl_val_t` on every value change and on Save. The
+callback owns accepting the change:
 
 ```c
 static esp_err_t on_ssid_change(const char *group_id, const char *key,
                                 const prsl_val_t *value) {
-    (void)group_id; (void)key;
+    (void)key;
+    printf("%s changed\n", group_id);
     if (value->kind != PRSL_VAL_STRING || !value->u.str) return ESP_ERR_INVALID_ARG;
     if (strlen(value->u.str) > 32) return ESP_ERR_INVALID_ARG;
     prsl_set_val("wifi.ssid", value);
@@ -103,7 +143,12 @@ static const prsl_field_opts_t ssid_opts = {
     .attrs  = "{\"required\":true,\"maxlength\":32}",
 };
 prsl_add_field(PRSL_TEXT, "wifi", "ssid", "SSID", &ssid_opts);
-prsl_add_field(PRSL_PASSWORD, "wifi", "pass", "Password", NULL);
+
+static const prsl_field_opts_t pass_opts = {
+    .on_get = load_pass,
+    .help   = "At least 8 characters",
+};
+prsl_add_field(PRSL_PASSWORD, "wifi", "pass", "Password", &pass_opts);
 
 static const prsl_field_opts_t uptime_opts = { .is_status = true };
 prsl_add_field(PRSL_TEXT, "system", "uptime", "Uptime", &uptime_opts);
@@ -119,8 +164,9 @@ and examples are in
 
 ## Step 4: Save and optionally reset
 
-`on_save` runs after the field apply callbacks accept the current values.
-Read the applied values with `prsl_get` or the typed getters and persist them:
+`on_save` runs after the `on_set` callbacks for the fields in the Save request
+accept their values. Read the applied values with `prsl_get` or the typed
+getters and persist them:
 
 ```c
 static esp_err_t save_to_nvs(void) {
@@ -128,16 +174,20 @@ static esp_err_t save_to_nvs(void) {
     if (nvs_open("parasol", NVS_READWRITE, &h) != ESP_OK) return ESP_FAIL;
     const char *ssid = prsl_get("wifi.ssid");
     if (ssid) nvs_set_str(h, "wifi.ssid", ssid);
+    const char *pass = prsl_get("wifi.pass");
+    if (pass) nvs_set_str(h, "wifi.pass", pass);
     nvs_commit(h);
     nvs_close(h);
+    printf("Saved to NVS\n");
     return ESP_OK;
 }
 ```
 
 Return `ESP_OK` on success; Parasol then clears dirty and pushes the update.
-Returning an error leaves dirty set and reports a Save failure. An optional
-`on_reset` callback reloads persisted values for the Reset action; a `NULL`
-callback hides Reset. See
+Returning an error leaves dirty set and reports a Save failure. The example
+passes `NULL` for reset, so Reset is hidden. If you register an `on_reset`
+callback, it reloads persisted values for the Reset action and is shown when
+the form is dirty (or `always_show_save` is enabled). See
 [`API_REFERENCE.md`](../../API_REFERENCE.md#callbacks).
 
 ---
@@ -148,13 +198,14 @@ With all groups and fields registered, call `prsl_init` with the server and
 callbacks, then start serving:
 
 ```c
-prsl_init(&server, save_to_nvs, on_reset, NULL);
+prsl_init(&server, save_to_nvs, NULL, NULL);
 prsl_start();
 ```
 
-The first `prsl_start` starts the async server and WebSocket endpoint. The
-`esp_err_t` return values should be checked in production firmware. Lifecycle
-rules, including teardown with `prsl_stop`, are in
+`prsl_init` wires the HTTP routes and embedded assets and loads initial values.
+`prsl_start` creates/attaches the `/api/events` WebSocket endpoint and starts
+the async server. The `esp_err_t` return values should be checked in production
+firmware. Lifecycle rules, including teardown with `prsl_stop`, are in
 [`API_REFERENCE.md`](../../API_REFERENCE.md#lifecycle).
 
 ---

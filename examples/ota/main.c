@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Extension check is a cheap sanity guard; Update.end() validates the image. */
+/* Extension check is a quick guard; Update.end() validates the image. */
 static bool ends_with(const char *s, const char *suffix) {
     size_t n = strlen(s), m = strlen(suffix);
     return n >= m && strcmp(s + n - m, suffix) == 0;

@@ -28,7 +28,7 @@ These keys are read by `scripts/generate_assets.py`:
 | `favicon` | string | `"/favicon.ico"` | Favicon URL. |
 | `always_show_save` | boolean | `false` | Keep Save visible even when not dirty. |
 | `ack_timeout_ms` | number | `5000` | Apply acknowledgement timeout in milliseconds, emitted as page metadata for client recovery. |
-| `colors` | object | `{}` | CSS custom-property overrides injected into the page. Keys must start with `--` and match the lower-case custom-property pattern; values must be non-empty strings without CSS control characters. |
+| `colors` | object | `{}` | CSS custom-property overrides injected into the page. Keys must start with `--` and match the lower-case custom-property pattern; values must be non-empty strings without `;`, `{`, `}`, `<`, `>`, newlines, or C0/C1 control characters. |
 
 Example:
 

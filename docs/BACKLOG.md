@@ -159,6 +159,17 @@ Design: `docs/superpowers/specs/2026-11-13-endpoints-actions-design.md`.
 - [ ] **Endpoint-level auth.** Cookie/session gate per endpoint; app owns
   credentials, Parasol owns the gate. Revisit after the endpoints refactor.
 
+### Size-reduction candidates
+
+Measured opportunities for later size passes; not scheduled for 0.12.
+
+- [ ] **Remove auto-derived group-label fallback.** On 2026-12-23, removing
+  `labelFromKey` and its two call sites from `app.js` measured **147 raw /
+  73 gzip bytes** smaller in `app.min.js` (`gzip -9 -n -c`: 31,452 → 31,305
+  raw; 10,500 → 10,427 gzip). Firmware savings are negligible because Parasol
+  never derived labels; the browser did. Requires making the group `label`
+  mandatory (breaking API/wire expectation) and updating client/tests/docs.
+
 ### Secure example follow-ups
 
 Design: `docs/superpowers/specs/2026-11-18-secure-example-followups-design.md`.

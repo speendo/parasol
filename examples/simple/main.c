@@ -44,7 +44,7 @@ static esp_err_t on_config(prsl_upload_t *u) {
         break;
 
     case PRSL_UPLOAD_CHUNK:
-        /* One sanity check: the first byte of the first chunk must be '{'.
+        /* One quick check: the first byte of the first chunk must be '{'.
          * Reject before writing, so an mp3 renamed to .json never lands. */
         if (u->offset == 0 && (u->len == 0 || u->data[0] != '{')) {
             snprintf(u->err, u->err_len, "Not a JSON object");

@@ -218,12 +218,14 @@ typedef struct {
 /* ── Group registration ────────────────────────────────────── */
 
 /** @brief Register a group before adding fields to it.
- *  @param group_id Must be unique. Controls JSON key and DOM prefix.
- *                 Must NOT start with '_' — the '_' prefix is reserved for
- *                 protocol meta keys (_meta);
- *                 registration fails with ESP_ERR_INVALID_ARG.
- *  @param label    NULL = auto-derived from group_id (camelCase/snake_case
- *                  splitting, title-cased). Non-NULL overrides. */
+ *  @param group_id Controls JSON key and DOM prefix. Must NOT start with '_';
+ *                  that prefix is reserved for protocol meta keys (_meta) and
+ *                  registration fails with ESP_ERR_INVALID_ARG. Re-registering
+ *                  the same id and label is a no-op; a conflicting label fails
+ *                  with ESP_ERR_INVALID_STATE.
+ *  @param label    Display label, or NULL to omit it so the browser derives
+ *                  one from group_id (camelCase/snake_case splitting,
+ *                  title-cased). */
 esp_err_t prsl_add_group(const char *group_id, const char *label);
 
 /* ── Field registration ────────────────────────────────────── */
