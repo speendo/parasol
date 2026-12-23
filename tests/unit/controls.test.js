@@ -1016,7 +1016,7 @@ describe('ordered controls and buttons', () => {
     expect(window.__xss).toBeUndefined()
   })
 
-  it('selects a suggestion by pointerdown without applying or marking dirty', () => {
+  it('selects a suggestion by pointer/click without applying or marking dirty', () => {
     settings({
       wifi: {
         label: 'WiFi',
@@ -1034,10 +1034,13 @@ describe('ordered controls and buttons', () => {
     var changes = 0
     input.addEventListener('input', function () { inputs++ })
     input.addEventListener('change', function () { changes++ })
-    var ev = new Event('pointerdown', { bubbles: true, cancelable: true })
-    row.dispatchEvent(ev)
+    var down = new Event('pointerdown', { bubbles: true, cancelable: true })
+    down.pointerType = 'mouse'
+    row.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(input.value).toBe('')
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 
-    expect(ev.defaultPrevented).toBe(true)
     expect(input.value).toBe('home')
     expect(inputs).toBe(1)
     expect(changes).toBe(0)
@@ -1046,6 +1049,28 @@ describe('ordered controls and buttons', () => {
     expect(document.activeElement).toBe(input)
     expect(window.__test.dirty).toBe(false)
     expect(window.getPending()).toEqual({ 'wifi.ssid': 'home' })
+  })
+
+  it('does not block touch scrolling on suggestion rows', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: '',
+          options: [['a', 'Alpha'], ['b', 'Beta']]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    var list = document.getElementById('wifi.ssid-suggestions')
+    input.focus()
+    var row = list.querySelector('[role="option"]')
+    var down = new Event('pointerdown', { bubbles: true, cancelable: true })
+    down.pointerType = 'touch'
+    row.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(false)
+    expect(input.value).toBe('')
+    expect(list.hidden).toBe(false)
   })
 
   it('supports keyboard navigation, selection, escape, and tab close', () => {

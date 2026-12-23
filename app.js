@@ -460,6 +460,7 @@ var parasol = (function () {
     if (!s) return;
     s.p = false;
     s.a = -1;
+    s.d = 0;
     s.l.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
@@ -538,14 +539,17 @@ var parasol = (function () {
       container.style.position = 'relative';
       container.appendChild(list);
       list.addEventListener('pointerdown', function (ev) {
-        ev.preventDefault();
+        if (ev.pointerType !== 'touch') ev.preventDefault();
+        input._s.d = true;
+      });
+      list.onclick = function (ev) {
         var row = ev.target;
         if (row && row._v != null) pickSug(input, row);
-      });
+      };
     }
     var s = input._s;
     if (!s || s.l !== list) s = input._s = {
-      l: list, r: [], o: [], a: -1, p: false
+      l: list, r: [], o: [], a: -1, p: false, d: 0
     };
     s.o = options;
     s.a = -1;
@@ -556,7 +560,7 @@ var parasol = (function () {
       input._b = true;
       input.onfocus = function () { renderSug(input, 1); };
       input.oninput = function () { renderSug(input, 1); };
-      input.onblur = function () { closeSug(input); };
+      input.onblur = function () { var s = input._s; if (!s || !s.d) closeSug(input); };
       input.onkeydown = function (ev) {
         var s = input._s;
         if (!s) return;
