@@ -9,6 +9,112 @@ Operating guide for integrating Parasol into an ESP32 firmware project where
 Parasol has already been chosen. The installed package's local reference is
 authoritative; do not copy API definitions from memory.
 
+## Quick rules
+
+**Always do**
+
+- Read the installed `library.json` and `include/prsl.h` before choosing APIs;
+  stay within the installed version.
+- Inspect build system, board, server/routes, Wi-Fi mode, storage, and project
+  conventions before editing.
+- Register groups before fields/buttons and finish all registration before
+  `prsl_init`; check API return values.
+- Validate untrusted input on the device, accept/transform it in `on_set`, and
+  persist in `on_save`.
+- Mark dirty when applied values differ from persisted values, and read values
+  with the getter matching their stored type (`prsl_get` for strings, typed
+  getters for numbers/bools).
+- Keep callbacks brief; put long work outside request callbacks and report
+  progress through state, messages, or updates.
+- Guard actions and update button availability in parallel; build and verify
+  actual user flows.
+
+**Never do**
+
+- Use APIs absent from the installed header/version, or copy signatures from
+  memory or newer docs.
+- Emulate a missing API/feature with a workaround that breaks Parasol's
+  field/action model; explain the version limitation or upgrade path instead.
+- Call `prsl_stop()` from a library callback.
+- Treat disabled/hidden UI, `attrs`, or `accept` as security boundaries.
+- Let buttons persist/reload values implicitly, or let option updates change a
+  field's value or dirty state.
+- Use inline C99 compound-literal option structs in C++.
+- Hand-edit generated assets.
+
+**Only**
+
+- Use `prsl_add_file_field` for `PRSL_FILE`; use `prsl_add_button` only for
+  one-shot actions.
+- Use `prsl_set_field_options` only on select/radio fields or editable settings
+  text suggestions; never on status text fields.
+- Call `prsl_stop()` only from the main task (`setup()`/`loop()`) at a quiet
+  moment.
+- Use `prsl_reset()` only for firmware-initiated reloads; the UI Reset button
+  calls `on_reset`.
+
+**Prefer**
+
+- The normal Save/Reset flow over custom persistence inside buttons.
+- The installed package's local references/examples over online docs.
+- Existing project conventions, minimal integration, and `static const` option
+  structs.
+
+**Avoid**
+
+- Faking actions with settings fields.
+- Blocking request callbacks.
+- Duplicating API definitions or rewriting Parasol/client internals unless the
+  task requires it.
+- Adding libraries/dependencies beyond the maintained ESPAsyncWebServer fork.
+
+## Installing Parasol
+
+If Parasol is not installed yet, follow the installed package's `README.md`
+section **Installing on ESP32** for the exact current version:
+
+- **PlatformIO:** add the versioned release tarball (recommended) or git tag to
+  `lib_deps`, for example
+  `https://github.com/speendo/parasol/releases/download/v<version>/parasol-v<version>.tar.gz`
+  or `https://github.com/speendo/parasol.git#v<version>`. List only the
+  maintained `esp32async/ESPAsyncWebServer` fork; do not add cJSON or AsyncTCP
+  separately in the normal Arduino-ESP32 setup.
+- **Arduino IDE:** install the maintained `esp32async/ESPAsyncWebServer` fork
+  and add Parasol as a library; cJSON comes from the Arduino-ESP32 core. Follow
+  the README for current Arduino IDE limitations.
+- **ESP-IDF/CMake:** add Parasol and its `cJSON` requirement as described in
+  `README.md`; `cmake/generate_assets.cmake` generates assets in the build tree.
+- After installing, read the installed `library.json` version and
+  `include/prsl.h` before writing code. Default committed assets work without
+  generation; regenerate only after changing `parasol_config.json`,
+  `index.html`, or client files.
+
+## Reference map
+
+`API_REFERENCE.md` is the main entry point for nearly every Parasol task. Start
+there for the library's lifecycle, groups, fields, buttons, callbacks, uploads,
+runtime values, and dirty state; then follow only the links relevant to the
+current task. The installed package's local files are authoritative. If local
+docs are missing, use the matching versioned GitHub tree
+(`https://github.com/speendo/parasol/tree/v<version>/...`), never `main`.
+
+You should not need to read the source files for normal integration. Use the
+docs and examples below first; inspect source or tests only when debugging a
+suspected library behaviour or verifying an undocumented detail.
+
+| Task / question | Start with | Then / example |
+|---|---|---|
+| New to Parasol; add the first UI | `API_REFERENCE.md` Boilerplate + Lifecycle | `docs/guides/quick-start.md`, `examples/basic/main.c` |
+| Choose/register fields, buttons, options; callback signatures/errors | `API_REFERENCE.md` Fields, Buttons, Callbacks | `docs/reference/behavior.md` for semantics |
+| Ownership, apply/ack, dirty/Save/Reset, async actions | `docs/reference/behavior.md` | `API_REFERENCE.md` Lifecycle/Callbacks, `WS_PROTOCOL.md` |
+| Wi-Fi scan/Save/Join and manual SSID fallback | `API_REFERENCE.md` Buttons + Replaceable options | `examples/wifi/README.md` + `examples/wifi/src/main.cpp` |
+| LED, status rows, files, messages, demo patterns | `API_REFERENCE.md` | `examples/demo/README.md` + `examples/demo/src/main.cpp` |
+| Uploads and device-side content checks | `API_REFERENCE.md` File Upload | `examples/upload/main.c`, `WS_PROTOCOL.md` |
+| Guarded/authenticated UI and its limitations | `examples/secure/README.md` | `README.md` security caveats |
+| Custom clients or debugging wire traffic | `WS_PROTOCOL.md` | `docs/reference/field-format.md`, `API_REFERENCE.md` |
+| Title/logo/colors/timeout/asset generation | `docs/reference/configuration.md` | `README.md` Installing on ESP32 |
+| Installing, dependencies, platform notes | `README.md` Installing on ESP32 | `docs/reference/configuration.md` |
+
 ## Inspect first
 
 Before editing, determine:
@@ -16,13 +122,9 @@ Before editing, determine:
 - **Installed Parasol and version:** find the package (`lib_deps`, `lib/`,
   `.pio/libdeps/`, `components/`, or a vendored directory) and read its
   `library.json` and `include/prsl.h`. Read those before advising on APIs.
-- **Correct reference:** use the installed package's local `README.md`,
-  `API_REFERENCE.md`, `WS_PROTOCOL.md`, `docs/reference/`,
-  `docs/guides/quick-start.md`, and examples. If local docs are missing, use
-  the versioned GitHub reference matching that version
-  (`https://github.com/speendo/parasol/tree/v<version>/...`), never `main`.
-  Do not recommend APIs, fields, callbacks, or wire messages absent from the
-  installed header/version.
+- **Relevant reference:** use the "When to read what" table above and the
+  installed package's local copies. Do not recommend APIs, fields, callbacks,
+  or wire messages absent from the installed header/version.
 - **Project shape:** build system (PlatformIO, Arduino, ESP-IDF), board and
   pins, existing web server and routes, auth/proxy setup, Wi-Fi mode, storage
   (NVS/LittleFS), and any existing UI or OTA/upload paths.
@@ -153,18 +255,3 @@ and enforced. Hidden/disabled UI controls are not security boundaries.
   rejection paths, status updates, uploads, and async/button states. Check
   both normal and narrow/theme layouts if UI markup or CSS changed. Report
   the exact build/test result; do not claim success without running it.
-
-## Common flows
-
-Use the installed version's canonical references and examples instead of
-copying them into the adopter project:
-
-- Quick start: `docs/guides/quick-start.md` and `examples/basic/`.
-- Wi-Fi scanning, Save vs Join, and manual SSID fallback:
-  `examples/wifi/README.md`.
-- Demo with LED/file/status/messages: `examples/demo/`.
-- Deferred upload flow: `examples/upload/main.c`.
-- Guarded page: `examples/secure/README.md`.
-- Runtime semantics: `docs/reference/behavior.md`; wire format:
-  `WS_PROTOCOL.md` and `docs/reference/field-format.md`; build-time config:
-  `docs/reference/configuration.md`.

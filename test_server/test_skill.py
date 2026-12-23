@@ -27,7 +27,7 @@ def test_skill_exists_with_portable_frontmatter_and_guidance():
     assert len(text.encode()) < 20000
     assert "docs/superpowers" not in text
 
-    lower = text.lower()
+    lower = " ".join(text.split()).lower()
     for needle in (
         "library.json",
         "prsl.h",
@@ -41,6 +41,13 @@ def test_skill_exists_with_portable_frontmatter_and_guidance():
         "secure",
         "asset",
         "build",
+        "always do",
+        "never do",
+        "prefer",
+        "avoid",
+        "reference map",
+        "main entry point",
+        "installing parasol",
     ):
         assert needle.lower() in lower, needle
 
