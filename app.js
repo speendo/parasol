@@ -458,9 +458,9 @@ var parasol = (function () {
   function closeSug(input) {
     var s = input._s;
     if (!s) return;
-    s.open = false;
-    s.active = -1;
-    s.list.hidden = true;
+    s.p = false;
+    s.a = -1;
+    s.l.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
   }
@@ -469,42 +469,42 @@ var parasol = (function () {
   function renderSug(input, open) {
     var s = input._s;
     if (!s) return;
-    if (open) s.open = true;
+    if (open) s.p = true;
     var q = input.value.toLowerCase();
-    s.list.textContent = '';
-    s.rows = [];
-    s.active = -1;
-    for (var i = 0; i < s.options.length; i++) {
-      var opt = s.options[i];
+    s.l.textContent = '';
+    s.r = [];
+    s.a = -1;
+    for (var i = 0; i < s.o.length; i++) {
+      var opt = s.o[i];
       var v = '' + opt[0];
       var l = opt[1] == null ? v : '' + opt[1];
       if (q && v.toLowerCase().indexOf(q) < 0 && l.toLowerCase().indexOf(q) < 0) continue;
       var row = document.createElement('div');
-      row.id = s.list.id + '-o' + s.rows.length;
+      row.id = s.l.id + '-o' + s.r.length;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', 'false');
       row.textContent = l;
       row._v = v;
-      s.list.appendChild(row);
-      s.rows.push(row);
+      s.l.appendChild(row);
+      s.r.push(row);
     }
     input.removeAttribute('aria-activedescendant');
-    var show = s.open && s.rows.length > 0;
-    s.list.hidden = !show;
-    s.list.style.top = input.offsetTop + input.offsetHeight + 'px';
+    var show = s.p && s.r.length > 0;
+    s.l.hidden = !show;
+    s.l.style.top = input.offsetTop + input.offsetHeight + 'px';
     input.setAttribute('aria-expanded', '' + show);
   }
 
   function moveSug(input, delta) {
     var s = input._s;
-    if (!s || !s.rows.length) return;
-    var n = s.rows.length;
-    var i = s.active < 0 ? (delta > 0 ? 0 : n - 1) : (s.active + delta + n) % n;
-    s.active = i;
+    if (!s || !s.r.length) return;
+    var n = s.r.length;
+    var i = s.a < 0 ? (delta > 0 ? 0 : n - 1) : (s.a + delta + n) % n;
+    s.a = i;
     for (var j = 0; j < n; j++)
-      s.rows[j].setAttribute('aria-selected', j === i ? 'true' : 'false');
-    input.setAttribute('aria-activedescendant', s.rows[i].id);
-    if (s.rows[i].scrollIntoView) s.rows[i].scrollIntoView({ block: 'nearest' });
+      s.r[j].setAttribute('aria-selected', j === i ? 'true' : 'false');
+    input.setAttribute('aria-activedescendant', s.r[i].id);
+    if (s.r[i].scrollIntoView) s.r[i].scrollIntoView({ block: 'nearest' });
   }
 
   function pickSug(input, row) {
@@ -544,11 +544,11 @@ var parasol = (function () {
       });
     }
     var s = input._s;
-    if (!s || s.list !== list) s = input._s = {
-      list: list, rows: [], options: [], active: -1, open: false
+    if (!s || s.l !== list) s = input._s = {
+      l: list, r: [], o: [], a: -1, p: false
     };
-    s.options = options;
-    s.active = -1;
+    s.o = options;
+    s.a = -1;
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-controls', id);
@@ -562,15 +562,15 @@ var parasol = (function () {
         if (!s) return;
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
           ev.preventDefault();
-          if (!s.open) renderSug(input, 1);
+          if (!s.p) renderSug(input, 1);
           moveSug(input, ev.key === 'ArrowDown' ? 1 : -1);
         } else if (ev.key === 'Enter') {
-          if (s.open && s.active >= 0 && s.rows[s.active]) {
+          if (s.p && s.a >= 0 && s.r[s.a]) {
             ev.preventDefault();
-            pickSug(input, s.rows[s.active]);
+            pickSug(input, s.r[s.a]);
           }
         } else if (ev.key === 'Escape') {
-          if (s.open) {
+          if (s.p) {
             ev.preventDefault();
             closeSug(input);
           }
