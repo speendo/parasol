@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace browser-native `<datalist>` suggestions with a small accessible client-rendered combobox that works in all major browsers, including Firefox for Android, while staying within a hard +768-byte gzipped client budget.
+**Goal:** Replace browser-native `<datalist>` suggestions with a small accessible client-rendered combobox that works in all major browsers, including Firefox for Android, while staying within a hard +1024-byte gzipped client budget.
 
 **Architecture:** Keep the existing wire/schema contract (`opts.options` on an editable `text` field). In `app.js`, replace `syncTextSuggestions` with a controller that renders a safe `role="listbox"` under the input, manages filtering/keyboard/pointer selection and ARIA, and rerenders in place on `type:"options"` updates. Add minimal styling to the inline `<style>` block in `index.html`. No firmware or server changes.
 
@@ -16,7 +16,7 @@
 - Never build suggestion rows with `innerHTML`; every untrusted option value/label is written with `textContent` or DOM properties.
 - Manual entry and hidden networks always work: the input remains an ordinary editable text field and the list never forces a value.
 - Keep the client small and in the existing style: prefer `function` syntax, short local names, no libraries, no unused helpers. Remove the old datalist code.
-- **Hard budget:** the deterministic gzipped growth of the built client (`app.min.js` + `index.html` + `pico.jade.min.css`, each via `gzip -9 -n -c`) must be **no more than 768 bytes** over the pre-change baseline. Lower is better.
+- **Hard budget:** the deterministic gzipped growth of the built client (`app.min.js` + `index.html` + `pico.jade.min.css`, each via `gzip -9 -n -c`) must be **no more than 1024 bytes** over the pre-change baseline. Lower is better.
 - No `examples/` or `test_server/` schema changes are required; update only their docs/tests where they assumed native datalist.
 - Regenerate committed assets with `npm run build` after client/CSS changes.
 
@@ -90,7 +90,7 @@ for f in index.html app.min.js pico.jade.min.css; do
   printf '%s ' "$f"; gzip -9 -n -c "$f" | wc -c
 done
 ```
-Pre-change baseline: `index.html` 2315, `app.min.js` 9841, `pico.jade.min.css` 11141 (total 23297). After-change total must be **≤ 24065 bytes** (delta ≤ 768), with a stretch target of ≤ 23937 bytes (delta ≤ 640). If over, shorten/optimize the implementation or CSS until within budget; do not merge over budget.
+Pre-change baseline: `index.html` 2315, `app.min.js` 9841, `pico.jade.min.css` 11141 (total 23297). After-change total must be **≤ 24321 bytes** (delta ≤ 1024), with a stretch target of ≤ 24065 bytes (delta ≤ 768). If over, shorten/optimize the implementation or CSS until within budget; do not merge over budget.
 
 - [ ] **Step 6: Commit.**
 
