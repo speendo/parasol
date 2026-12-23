@@ -89,6 +89,10 @@ jobs:
         run: |
           . .venv-pio/bin/activate
           pio run -d tests/pio_smoke
+      - name: Build skill integration skeleton
+        run: |
+          . .venv-pio/bin/activate
+          pio run -d tests/skill_smoke
       - name: Build standalone demo example
         run: |
           . .venv-pio/bin/activate

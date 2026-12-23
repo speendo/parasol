@@ -1,3 +1,5 @@
+import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,44 +17,56 @@ def _frontmatter(text):
     return fields, text[end + 5:]
 
 
-def test_skill_exists_with_portable_frontmatter_and_guidance():
+def test_skill_has_portable_frontmatter_and_code_example():
     assert SKILL.exists()
     text = SKILL.read_text()
-    fields, body = _frontmatter(text)
+    fields, _body = _frontmatter(text)
     assert fields.get("name") == "parasol"
     description = fields.get("description", "")
     assert description.startswith("Use when")
     assert len(description) <= 1024
+    for symptom in ("Save button", "dirty", "Reset", "409", "on_set"):
+        assert symptom.lower() in description.lower(), symptom
     assert "metadata:" not in text[: text.index("\n---\n", 4)]
     assert len(text.encode()) < 20000
     assert "docs/superpowers" not in text
+    assert text.count("```") >= 2 and text.count("```") % 2 == 0
 
-    lower = " ".join(text.split()).lower()
-    for needle in (
-        "library.json",
-        "prsl.h",
-        "version",
-        "versioned github",
-        "prsl_add_button",
-        "prsl_set_field_options",
-        "dirty",
-        "save",
-        "upload",
-        "secure",
-        "asset",
-        "build",
-        "always do",
-        "never do",
-        "prefer",
-        "avoid",
-        "reference map",
-        "main entry point",
-        "installing parasol",
-    ):
-        assert needle.lower() in lower, needle
 
-    assert "prsl_stop" in body
-    assert "on_set" in body
+def test_skill_cpp_example_matches_compiled_smoke_fixture():
+    text = SKILL.read_text()
+    match = re.search(r"```cpp\n(.*?)\n```", text, re.S)
+    assert match
+    fixture = (ROOT / "tests/skill_smoke/src/main.cpp").read_text()
+    assert fixture == match.group(1) + "\n"
+
+
+def test_skill_install_example_pins_current_library_version():
+    version = json.loads((ROOT / "library.json").read_text())["version"]
+    tag = f"v{version}"
+    text = SKILL.read_text()
+    tags = set(re.findall(r"\bv\d+\.\d+\.\d+\b", text))
+    assert tags == {tag}
+    assert f"{tag}/parasol-{tag}.tar.gz" in text
+
+
+def test_skill_api_names_exist_in_installed_header():
+    text = SKILL.read_text()
+    header = (ROOT / "include/prsl.h").read_text()
+    names = set(re.findall(r"`(prsl_[A-Za-z0-9_]+|PRSL_[A-Za-z0-9_]+)`", text))
+    assert names
+    missing = [name for name in sorted(names)
+               if not re.search(r"\b" + re.escape(name) + r"\b", header)]
+    assert not missing, missing
+
+
+def test_skill_referenced_files_exist():
+    text = SKILL.read_text()
+    paths = set(re.findall(
+        r"`([A-Za-z0-9_./-]+\.(?:md|c|h|cpp|py|json))`", text))
+    assert paths
+    missing = [path for path in sorted(paths) if not (ROOT / path).exists()]
+    assert not missing, missing
 
 
 def test_readme_has_agent_skill_installation_path():

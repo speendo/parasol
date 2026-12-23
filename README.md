@@ -75,16 +75,21 @@ Add to `platformio.ini`:
 
 ```ini
 ; Tarball — clean, minimal (recommended):
-lib_deps = https://github.com/speendo/parasol/releases/download/v0.11.0/parasol-v0.11.0.tar.gz
+lib_deps = https://github.com/speendo/parasol/releases/download/v0.12.0/parasol-v0.12.0.tar.gz
 
 ; Git — full repo (for development):
-lib_deps = https://github.com/speendo/parasol.git#v0.11.0
+lib_deps = https://github.com/speendo/parasol.git#v0.12.0
 ```
 
 > **Arduino IDE:** install `ESPAsyncWebServer` (the `esp32async` fork) through
 > Library Manager and let it resolve `AsyncTCP`; cJSON comes from the
 > Arduino-ESP32 core. PlatformIO is recommended for examples and reproducible
 > builds; a full Arduino IDE recipe is planned for a later release.
+
+> **ESP-IDF:** extract the same pinned tarball/tag into `components/parasol/`,
+> provide `esp32async/ESPAsyncWebServer` as a component, and use ESP-IDF's
+> `cJSON` component (`REQUIRES cJSON`). CMake generates assets into the build
+> directory.
 
 > **Assets:** default `prsl_assets.h`/`prsl_assets.c` (gzip of the minified UI,
 > config-injected) are committed under `src/` and auto-compiled by PlatformIO
