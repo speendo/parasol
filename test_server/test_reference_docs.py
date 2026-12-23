@@ -5,9 +5,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = [
     "API_REFERENCE.md",
+    "WS_PROTOCOL.md",
     "docs/guides/quick-start.md",
     "docs/reference/behavior.md",
     "docs/reference/configuration.md",
+    "docs/reference/field-format.md",
 ]
 
 
@@ -107,3 +109,25 @@ def test_api_reference_has_no_internal_history_symbols():
     assert "prsl_json_fix_attrs_quotes" not in api
     assert "Ack guarantee (0.9.0+)" not in api
     assert "0.9.0+" not in api
+
+
+def test_wire_reference_documents_v012_messages_and_endpoint():
+    ws = _text("WS_PROTOCOL.md")
+    for needle in (
+        '"type": "button"',
+        '"type": "options"',
+        "/api/button",
+        '"entry"',
+        '"options"',
+        '"enabled"',
+        '"variant"',
+        '"outline"',
+    ):
+        assert needle in ws, needle
+    field = _text("docs/reference/field-format.md")
+    assert "button" in field
+    assert "select, radio, text" in field
+    assert "| `enabled` |" in field
+    assert "| `variant` |" in field
+    assert "| `outline` |" in field
+    assert "| `help` |" in field
