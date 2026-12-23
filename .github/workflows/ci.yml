@@ -119,11 +119,7 @@ jobs:
       - name: Build release tarball
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          mkdir parasol
-          cp library.json CMakeLists.txt parasol/
-          cp -r cmake scripts src include examples parasol/
-          cp app.min.js index.html pico.jade.min.css parasol/
-          tar czf "parasol-v${VERSION}.tar.gz" parasol
+          python3 scripts/package_release.py --output "parasol-v${VERSION}.tar.gz"
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
