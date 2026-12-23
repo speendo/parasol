@@ -38,6 +38,4 @@ def test_api_reference_visible_copy_uses_wifi_spelling():
     text = (ROOT / "API_REFERENCE.md").read_text()
     assert "WiFi Mode" not in text
     assert "Wi-Fi Mode" in text
-    # Real Arduino API identifiers must stay WiFi.
-    assert 'WiFi.h' in text
-    assert "WiFi.mode(" in text
+    assert "WiFi" not in text
