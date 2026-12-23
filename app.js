@@ -459,7 +459,6 @@ var parasol = (function () {
     var s = input._;
     if (!s) return;
     s.p = false;
-    s.a = -1;
     s.d = 0;
     s.l.hidden = true;
     input.setAttribute('aria-expanded', 'false');
@@ -470,7 +469,9 @@ var parasol = (function () {
   function renderSug(input, open) {
     var s = input._;
     if (!s) return;
-    if (open) s.p = true;
+    if (open) {
+      s.p = true;
+      }
     var q = input.value.toLowerCase();
     s.l.textContent = '';
     s.r = [];
@@ -479,7 +480,7 @@ var parasol = (function () {
       var opt = s.o[i];
       var v = '' + opt[0];
       var l = opt[1] == null ? v : '' + opt[1];
-      if (q && (v + ' ' + l).toLowerCase().indexOf(q) < 0) continue;
+      if (q && !(v + ' ' + l).toLowerCase().includes(q)) continue;
       var row = document.createElement('div');
       row.id = s.l.id + '-o' + s.r.length;
       row.setAttribute('role', 'option');
@@ -491,7 +492,6 @@ var parasol = (function () {
     }
     input.removeAttribute('aria-activedescendant');
     s.l.hidden = !(s.p && s.r.length);
-    s.l.style.top = input.offsetTop + input.offsetHeight + 'px';
     input.setAttribute('aria-expanded', !s.l.hidden);
   }
 
@@ -557,8 +557,7 @@ var parasol = (function () {
     input.setAttribute('aria-controls', id);
     if (!input._b) {
       input._b = true;
-      input.onfocus = function () { renderSug(input, 1); };
-      input.oninput = function () { renderSug(input, 1); };
+      input.onfocus = input.oninput = function () { renderSug(input, 1); };
       input.onblur = function () { if (!input._ || !input._.d) closeSug(input); };
       input.onkeydown = function (ev) {
         var s = input._;
