@@ -1240,6 +1240,18 @@ describe('ordered controls and buttons', () => {
     expect(input.value).toBe('o')
   })
 
+  it('ignores malformed initial text options', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', { value: 'home', options: [null] }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    expect(input.hasAttribute('role')).toBe(false)
+    expect(document.getElementById('wifi.ssid-suggestions')).toBeNull()
+  })
+
   it('does not add suggestion lists to plain text fields', () => {
     settings({
       wifi: {

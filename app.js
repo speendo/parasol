@@ -517,8 +517,7 @@ var parasol = (function () {
     var id = effectivePrefix + '.' + field.key + '-suggestions';
     var list = container.querySelector('div.sug[id="' + id + '"]');
     var options = field.opts && field.opts.options ? field.opts.options : [];
-    if (!(options instanceof Array)) options = [];
-    if (isStatus || options.length === 0) {
+    if (isStatus || !validOptions(options) || !options.length) {
       if (list && list.parentNode) list.parentNode.removeChild(list);
       input._s = null;
       input.removeAttribute('role');
@@ -533,13 +532,14 @@ var parasol = (function () {
       list.id = id;
       list.className = 'sug';
       list.setAttribute('role', 'listbox');
+      list.setAttribute('aria-label', field.label || id);
       list.hidden = true;
-      container.insertBefore(list, input.nextSibling);
+      container.style.position = 'relative';
+      container.appendChild(list);
       list.addEventListener('pointerdown', function (ev) {
         ev.preventDefault();
         var row = ev.target;
-        if (row && row.getAttribute && row.getAttribute('role') === 'option')
-          pickSug(input, row);
+        if (row && row._v != null) pickSug(input, row);
       });
     }
     var s = input._s;
@@ -2162,20 +2162,12 @@ var parasol = (function () {
     labelEl.setAttribute('for', input.id);
     var container = document.createElement('div');
     container.appendChild(labelEl);
-    var host = container;
-    if (type === 'text') {
-      host = document.createElement('div');
-      host.className = 'sug-wrap';
-      host.appendChild(input);
-      container.appendChild(host);
-    } else {
-      container.appendChild(input);
-    }
+    container.appendChild(input);
     addHelperText(container, input.id, opts.help, input);
     if (rangeOutput) {
       container.appendChild(rangeOutput);
     }
-    if (type === 'text') syncTextSuggestions(input, host, field, effectivePrefix, isStatus);
+    if (type === 'text') syncTextSuggestions(input, container, field, effectivePrefix, isStatus);
     return container;
   }
 

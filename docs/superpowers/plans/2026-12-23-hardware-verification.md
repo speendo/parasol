@@ -61,7 +61,7 @@ Expected: banner shows `parasol-wifi-XXXX`, generated AP passphrase, `AP IP 192.
 - [ ] **Step 1: Join the ESP AP from the host and open `http://192.168.4.1/`.**
 - [ ] **Step 2: Confirm only Wi-Fi and Status groups render; SSID/password start empty; Scan/Join buttons and helpers match.**
 - [ ] **Step 3: Scan; confirm suggestions populate, Scan shows `Scanning…` then cooldown help, and Join is disabled during scan/cooldown.**
-- [ ] **Step 4: Start a second scan after cooldown; confirm the datalist refreshes and the AP/page remains reachable.**
+- [ ] **Step 4: Start a second scan after cooldown; confirm the suggestion list refreshes and the AP/page remains reachable.**
 - [ ] **Step 5: Manual hidden/unknown SSID entry works; manual entry is not blocked by scan results.**
 - [ ] **Step 6: Save with SSID + password; confirm Save persists only and Wi-Fi stays `Idle`/`—` until Join.**
 - [ ] **Step 7: Join with unsaved credentials; confirm Joining help, disabled Scan, then Connected + Home IP or the appropriate failure message.**

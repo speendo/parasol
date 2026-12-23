@@ -1,9 +1,9 @@
 /*
  * Parasol focused Wi-Fi setup example.
  *
- * Keeps a management AP up, scans on request, offers SSIDs as native datalist
- * suggestions, persists credentials on Save, and joins only when Join is
- * pressed. Manual SSID entry and a datalist-free recipe live in README.md.
+ * Keeps a management AP up, scans on request, offers SSIDs in the client's
+ * accessible suggestion list, persists credentials on Save, and joins only
+ * when Join is pressed. Manual SSID entry is always available; see README.md.
  */
 #include "prsl.h"
 #include "scan_options.h"

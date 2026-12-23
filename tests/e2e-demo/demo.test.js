@@ -90,6 +90,7 @@ test('SSID suggestions filter, select by pointer, and support keyboard', async (
   await options.first().click()
   await expect(ssid).toHaveValue('CafeGuest')
   await expect(list).toBeHidden()
+  expect(await page.evaluate(() => document.activeElement === document.querySelector('[name="wifi.ssid"]'))).toBe(true)
   await ssid.blur()
   await expect(page.locator('#btn-save-apply')).toBeVisible()
 
