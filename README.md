@@ -57,6 +57,18 @@ npm run build
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Contributors | Living list of open work before/after 1.0, deferred items, and resolved/superseded decisions |
 | [`docs/superpowers/specs/2026-06-18-unified-settings-design.md`](docs/superpowers/specs/2026-06-18-unified-settings-design.md) | Contributors | Full architecture spec, API contract, JSON wire format, state machine *(internal design artifact — may reference superseded APIs)* |
 
+## AI agent skill
+
+A portable agent skill lives at [`skills/parasol/SKILL.md`](skills/parasol/SKILL.md).
+Copy the `skills/parasol/` directory into your agent's skills directory — for
+example `.opencode/skills/parasol`, `.claude/skills/parasol`, or
+`.agents/skills/parasol` where supported — and invoke it through the agent's
+normal skill mechanism, or ask the agent to integrate Parasol in your project.
+The skill is harness-neutral: it inspects the installed Parasol version and
+`prsl.h`, prefers that version's local references/examples, and falls back to
+the matching versioned GitHub reference. Automatic selection depends on the
+harness.
+
 ## Installing on ESP32
 
 Add to `platformio.ini`:
