@@ -85,6 +85,13 @@ test('SSID suggestions filter, select by pointer, and support keyboard', async (
 
   await ssid.fill('cafe')
   await expect(list).toBeVisible()
+  const aligned = await page.evaluate(() => {
+    const i = document.querySelector('[name="wifi.ssid"]').getBoundingClientRect()
+    const l = document.getElementById('wifi.ssid-suggestions').getBoundingClientRect()
+    return { dx: Math.abs(i.left - l.left), dy: Math.abs(i.bottom - l.top) }
+  })
+  expect(aligned.dx).toBeLessThan(2)
+  expect(aligned.dy).toBeLessThan(2)
   await expect(options).toHaveCount(1)
   await expect(options.first()).toHaveText('CafeGuest (-67 dBm)')
   await options.first().click()

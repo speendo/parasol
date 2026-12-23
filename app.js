@@ -471,7 +471,8 @@ var parasol = (function () {
     if (!s) return;
     if (open) {
       s.p = true;
-      }
+      s.l.style.top = input.offsetTop + input.offsetHeight + 'px';
+    }
     var q = input.value.toLowerCase();
     s.l.textContent = '';
     s.r = [];
@@ -484,7 +485,6 @@ var parasol = (function () {
       var row = document.createElement('div');
       row.id = s.l.id + '-o' + s.r.length;
       row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', 'false');
       row.textContent = l;
       row._ = v;
       s.l.appendChild(row);
@@ -538,7 +538,7 @@ var parasol = (function () {
       container.style.position = 'relative';
       container.appendChild(list);
       list.addEventListener('pointerdown', function (ev) {
-        if (ev.pointerType !== 'touch') ev.preventDefault();
+        ev.pointerType != 'touch' && ev.preventDefault();
         input._.d = true;
       });
       list.onclick = function (ev) {
