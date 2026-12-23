@@ -458,7 +458,7 @@ var parasol = (function () {
   function closeSug(input) {
     var s = input._;
     if (!s) return;
-    s.p = false;
+    s.p = 0;
     s.d = 0;
     s.l.hidden = true;
     input.setAttribute('aria-expanded', 'false');
@@ -479,8 +479,7 @@ var parasol = (function () {
     s.a = -1;
     for (var i = 0; i < s.o.length; i++) {
       var opt = s.o[i];
-      var v = '' + opt[0];
-      var l = opt[1] == null ? v : '' + opt[1];
+      var v = opt[0] + '', l = opt[1] == null ? v : opt[1] + '';
       if (q && !(v + ' ' + l).toLowerCase().includes(q)) continue;
       var row = document.createElement('div');
       row.id = s.l.id + '-o' + s.r.length;
@@ -560,23 +559,23 @@ var parasol = (function () {
       input.onfocus = input.oninput = function () { renderSug(input, 1); };
       input.onblur = function () { if (!input._ || !input._.d) closeSug(input); };
       input.onkeydown = function (ev) {
-        var s = input._;
+        var s = input._, k = ev.key;
         if (!s) return;
-        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
           ev.preventDefault();
           if (!s.p) renderSug(input, 1);
-          moveSug(input, ev.key === 'ArrowDown' ? 1 : -1);
-        } else if (ev.key === 'Enter') {
+          moveSug(input, k === 'ArrowDown' ? 1 : -1);
+        } else if (k === 'Enter') {
           if (s.p && s.a >= 0 && s.r[s.a]) {
             ev.preventDefault();
             pickSug(input, s.r[s.a]);
           }
-        } else if (ev.key === 'Escape') {
+        } else if (k === 'Escape') {
           if (s.p) {
             ev.preventDefault();
             closeSug(input);
           }
-        } else if (ev.key === 'Tab') {
+        } else if (k === 'Tab') {
           closeSug(input);
         }
       };
