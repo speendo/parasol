@@ -595,6 +595,80 @@ void test_button_press_survives_reentrant_add(void) {
     TEST_ASSERT_EQUAL(2, press_calls);
 }
 
+void test_add_field_validates_initial_options(void) {
+    prsl_store_add_group(&store, "g", "G");
+    const char *opts[][2] = {{"a", "A"}, {"b", "B"}};
+    prsl_field_t f1 = make_field("g", "select", PRSL_SELECT, false);
+    prsl_field_t f2 = make_field("g", "radio", PRSL_RADIO, false);
+    prsl_field_t f3 = make_field("g", "text", PRSL_TEXT, false);
+    prsl_field_t f4 = make_field("g", "status_select", PRSL_SELECT, true);
+    prsl_field_t f5 = make_field("g", "status_radio", PRSL_RADIO, true);
+    f1.options = opts; f1.option_count = 2;
+    f2.options = opts; f2.option_count = 2;
+    f3.options = opts; f3.option_count = 2;
+    f4.options = opts; f4.option_count = 2;
+    f5.options = opts; f5.option_count = 2;
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f1));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f2));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f3));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f4));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &f5));
+    TEST_ASSERT_EQUAL(5, store.count);
+
+    prsl_field_t plain = make_field("g", "plain", PRSL_NUMBER, false);
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &plain));
+    TEST_ASSERT_EQUAL(6, store.count);
+}
+
+void test_add_field_rejects_invalid_initial_options(void) {
+    prsl_store_add_group(&store, "g", "G");
+    const char *valid[][2] = {{"a", "A"}};
+    const char *dup[][2] = {{"a", "A"}, {"a", "B"}};
+    const char *null_val[][2] = {{NULL, "A"}};
+    const char *null_label[][2] = {{"a", NULL}};
+
+    prsl_field_t status_text = make_field("g", "status_text", PRSL_TEXT, true);
+    status_text.options = valid; status_text.option_count = 1;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_add_field(&store, &status_text));
+    TEST_ASSERT_EQUAL(0, store.count);
+
+    prsl_field_t number = make_field("g", "number", PRSL_NUMBER, false);
+    number.options = valid; number.option_count = 1;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, prsl_store_add_field(&store, &number));
+    TEST_ASSERT_EQUAL(0, store.count);
+
+    prsl_field_t dup_field = make_field("g", "dup", PRSL_SELECT, false);
+    dup_field.options = dup; dup_field.option_count = 2;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_add_field(&store, &dup_field));
+    TEST_ASSERT_EQUAL(0, store.count);
+
+    prsl_field_t null_value = make_field("g", "null_value", PRSL_RADIO, false);
+    null_value.options = null_val; null_value.option_count = 1;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_add_field(&store, &null_value));
+    TEST_ASSERT_EQUAL(0, store.count);
+
+    prsl_field_t null_label_field = make_field("g", "null_label", PRSL_SELECT, false);
+    null_label_field.options = null_label; null_label_field.option_count = 1;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_add_field(&store, &null_label_field));
+    TEST_ASSERT_EQUAL(0, store.count);
+
+    prsl_field_t missing_opts = make_field("g", "missing", PRSL_SELECT, false);
+    missing_opts.option_count = 1;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_add_field(&store, &missing_opts));
+    TEST_ASSERT_EQUAL(0, store.count);
+
+    prsl_field_t negative = make_field("g", "negative", PRSL_SELECT, false);
+    negative.option_count = -1;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+        prsl_store_add_field(&store, &negative));
+    TEST_ASSERT_EQUAL(0, store.count);
+}
+
 void test_set_options_copies_and_clears(void) {
     prsl_store_add_group(&store, "wifi", "Wi-Fi");
     prsl_field_t f = make_field("wifi", "ssid", PRSL_TEXT, false);
@@ -782,6 +856,8 @@ int main(void) {
     RUN_TEST(test_button_press_reentrant_busy);
     RUN_TEST(test_button_press_failed_clears_running);
     RUN_TEST(test_button_press_survives_reentrant_add);
+    RUN_TEST(test_add_field_validates_initial_options);
+    RUN_TEST(test_add_field_rejects_invalid_initial_options);
     RUN_TEST(test_set_options_copies_and_clears);
     RUN_TEST(test_set_options_rejects_duplicates_and_keeps_old);
     RUN_TEST(test_set_options_rejects_unsupported_type);

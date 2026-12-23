@@ -232,16 +232,26 @@ esp_err_t prsl_add_group(const char *group_id, const char *label);
 esp_err_t prsl_add_field(prsl_type_t type, const char *group_id, const char *key,
                          const char *label, const prsl_field_opts_t *opts);
 
-/** @brief Register a select or radio field with options. */
+/** @brief Register a field with an initial options list.
+ *  Options apply to select and radio fields in settings or status, and to
+ *  editable (non-status) text fields as suggestions. The strings are borrowed
+ *  static storage, not copied; use prsl_set_field_options() for runtime-owned
+ *  replacement lists.
+ *  option_count must be >= 0; when > 0, options must be non-null, every pair
+ *  and string must be non-null, and values must be unique. Invalid options,
+ *  including options on a status text field or unsupported type, return
+ *  ESP_ERR_INVALID_ARG without adding the field. */
 esp_err_t prsl_add_field_opts(prsl_type_t type, const char *group_id, const char *key,
                               const char *label,
                               const char *options[][2], int option_count,
                               const prsl_field_opts_t *opts);
 
 /** @brief Replace a select, radio, or editable text field's option list.
- *  The store copies every value and label; the caller's buffer may be
- *  released immediately. Pass NULL/0 to clear the options. Values must be
- *  unique; an invalid update leaves the previous options intact. */
+ *  Applies to select/radio settings or status fields and editable text
+ *  suggestions; status text fields are rejected. The store copies every value
+ *  and label; the caller's buffer may be released immediately. Pass NULL/0 to
+ *  clear the options. Values must be unique; an invalid update leaves the
+ *  previous options intact. */
 esp_err_t prsl_set_field_options(const char *group_id, const char *key,
                                  const char *options[][2], int option_count);
 

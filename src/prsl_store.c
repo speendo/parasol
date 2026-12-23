@@ -120,6 +120,21 @@ esp_err_t prsl_store_add_field(prsl_store_t *store, const prsl_field_t *field) {
     if (!field->group_id || !field->key) return ESP_ERR_INVALID_ARG;
     if (field->type == PRSL_FILE && !field->on_upload) return ESP_ERR_INVALID_ARG;
     if (!prsl_store_has_group(store, field->group_id)) return ESP_ERR_NOT_FOUND;
+    if (field->option_count < 0) return ESP_ERR_INVALID_ARG;
+    if (field->option_count > 0) {
+        if (!field->options) return ESP_ERR_INVALID_ARG;
+        if (field->type != PRSL_SELECT && field->type != PRSL_RADIO &&
+            !(field->type == PRSL_TEXT && !field->is_status))
+            return ESP_ERR_INVALID_ARG;
+        for (int i = 0; i < field->option_count; i++) {
+            if (!field->options[i][0] || !field->options[i][1])
+                return ESP_ERR_INVALID_ARG;
+            for (int j = 0; j < i; j++) {
+                if (strcmp(field->options[i][0], field->options[j][0]) == 0)
+                    return ESP_ERR_INVALID_ARG;
+            }
+        }
+    }
     xSemaphoreTakeRecursive(store->mutex, portMAX_DELAY);
     if (control_key_exists(store, field->group_id, field->key)) {
         xSemaphoreGiveRecursive(store->mutex);
