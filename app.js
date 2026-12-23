@@ -456,7 +456,7 @@ var parasol = (function () {
 
   /** Close the custom suggestion list without changing the input value. */
   function closeSug(input) {
-    var s = input._s;
+    var s = input._;
     if (!s) return;
     s.p = false;
     s.a = -1;
@@ -468,7 +468,7 @@ var parasol = (function () {
 
   /** Rebuild suggestion rows safely; never inject option text as HTML. */
   function renderSug(input, open) {
-    var s = input._s;
+    var s = input._;
     if (!s) return;
     if (open) s.p = true;
     var q = input.value.toLowerCase();
@@ -479,25 +479,24 @@ var parasol = (function () {
       var opt = s.o[i];
       var v = '' + opt[0];
       var l = opt[1] == null ? v : '' + opt[1];
-      if (q && v.toLowerCase().indexOf(q) < 0 && l.toLowerCase().indexOf(q) < 0) continue;
+      if (q && (v + ' ' + l).toLowerCase().indexOf(q) < 0) continue;
       var row = document.createElement('div');
       row.id = s.l.id + '-o' + s.r.length;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', 'false');
       row.textContent = l;
-      row._v = v;
+      row._ = v;
       s.l.appendChild(row);
       s.r.push(row);
     }
     input.removeAttribute('aria-activedescendant');
-    var show = s.p && s.r.length > 0;
-    s.l.hidden = !show;
+    s.l.hidden = !(s.p && s.r.length);
     s.l.style.top = input.offsetTop + input.offsetHeight + 'px';
-    input.setAttribute('aria-expanded', '' + show);
+    input.setAttribute('aria-expanded', !s.l.hidden);
   }
 
   function moveSug(input, delta) {
-    var s = input._s;
+    var s = input._;
     if (!s || !s.r.length) return;
     var n = s.r.length;
     var i = s.a < 0 ? (delta > 0 ? 0 : n - 1) : (s.a + delta + n) % n;
@@ -509,7 +508,7 @@ var parasol = (function () {
   }
 
   function pickSug(input, row) {
-    input.value = row._v;
+    input.value = row._;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     closeSug(input);
   }
@@ -521,7 +520,7 @@ var parasol = (function () {
     var options = field.opts && field.opts.options ? field.opts.options : [];
     if (isStatus || !validOptions(options) || !options.length) {
       if (list && list.parentNode) list.parentNode.removeChild(list);
-      input._s = null;
+      input._ = null;
       input.removeAttribute('role');
       input.removeAttribute('aria-autocomplete');
       input.removeAttribute('aria-controls');
@@ -540,15 +539,15 @@ var parasol = (function () {
       container.appendChild(list);
       list.addEventListener('pointerdown', function (ev) {
         if (ev.pointerType !== 'touch') ev.preventDefault();
-        input._s.d = true;
+        input._.d = true;
       });
       list.onclick = function (ev) {
         var row = ev.target;
-        if (row && row._v != null) pickSug(input, row);
+        if (row && row._ != null) pickSug(input, row);
       };
     }
-    var s = input._s;
-    if (!s || s.l !== list) s = input._s = {
+    var s = input._;
+    if (!s || s.l !== list) s = input._ = {
       l: list, r: [], o: [], a: -1, p: false, d: 0
     };
     s.o = options;
@@ -560,9 +559,9 @@ var parasol = (function () {
       input._b = true;
       input.onfocus = function () { renderSug(input, 1); };
       input.oninput = function () { renderSug(input, 1); };
-      input.onblur = function () { var s = input._s; if (!s || !s.d) closeSug(input); };
+      input.onblur = function () { if (!input._ || !input._.d) closeSug(input); };
       input.onkeydown = function (ev) {
-        var s = input._s;
+        var s = input._;
         if (!s) return;
         if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
           ev.preventDefault();
