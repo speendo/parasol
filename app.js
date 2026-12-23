@@ -454,31 +454,131 @@ var parasol = (function () {
     syncFieldOptionsIn(data, groups, false);
   }
 
-  /** Sync an editable text input's datalist suggestions without touching its value. */
-  function syncTextSuggestions(input, container, field, effectivePrefix, isStatus) {
-    if (isStatus) return;
-    var id = effectivePrefix + '.' + field.key + '-suggestions';
-    var dl = container.querySelector('datalist[id="' + id + '"]');
-    var options = field.opts && field.opts.options ? field.opts.options : [];
-    if (options.length > 0) {
-      if (!dl) {
-        dl = document.createElement('datalist');
-        dl.id = id;
-        container.appendChild(dl);
-      }
-      dl.innerHTML = '';
-      for (var i = 0; i < options.length; i++) {
-        var row = options[i];
-        var option = document.createElement('option');
-        option.value = String(row[0]);
-        option.textContent = row[1] === undefined || row[1] === null ? String(row[0]) : String(row[1]);
-        dl.appendChild(option);
-      }
-      input.setAttribute('list', id);
-    } else {
-      if (input.getAttribute('list') === id) input.removeAttribute('list');
-      if (dl && dl.parentNode) dl.parentNode.removeChild(dl);
+  /** Close the custom suggestion list without changing the input value. */
+  function closeSug(input) {
+    var s = input._s;
+    if (!s) return;
+    s.open = false;
+    s.active = -1;
+    s.list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+
+  /** Rebuild suggestion rows safely; never inject option text as HTML. */
+  function renderSug(input, open) {
+    var s = input._s;
+    if (!s) return;
+    if (open) s.open = true;
+    var q = input.value.toLowerCase();
+    s.list.textContent = '';
+    s.rows = [];
+    s.active = -1;
+    for (var i = 0; i < s.options.length; i++) {
+      var opt = s.options[i];
+      var v = String(opt[0]);
+      var l = opt[1] == null ? v : String(opt[1]);
+      if (q && v.toLowerCase().indexOf(q) < 0 && l.toLowerCase().indexOf(q) < 0) continue;
+      var row = document.createElement('div');
+      row.id = s.list.id + '-o' + s.rows.length;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', 'false');
+      row.textContent = l;
+      row._v = v;
+      s.list.appendChild(row);
+      s.rows.push(row);
     }
+    input.removeAttribute('aria-activedescendant');
+    var show = s.open && s.rows.length > 0;
+    s.list.hidden = !show;
+    input.setAttribute('aria-expanded', show ? 'true' : 'false');
+  }
+
+  function moveSug(input, delta) {
+    var s = input._s;
+    if (!s || !s.rows.length) return;
+    var n = s.rows.length;
+    var i = s.active < 0 ? (delta > 0 ? 0 : n - 1) : (s.active + delta + n) % n;
+    s.active = i;
+    for (var j = 0; j < n; j++)
+      s.rows[j].setAttribute('aria-selected', j === i ? 'true' : 'false');
+    input.setAttribute('aria-activedescendant', s.rows[i].id);
+    if (s.rows[i].scrollIntoView) s.rows[i].scrollIntoView({ block: 'nearest' });
+  }
+
+  function pickSug(input, row) {
+    input.value = row._v;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    closeSug(input);
+  }
+
+  /** Sync editable text suggestions into a small accessible combobox. */
+  function syncTextSuggestions(input, container, field, effectivePrefix, isStatus) {
+    var id = effectivePrefix + '.' + field.key + '-suggestions';
+    var list = container.querySelector('div.sug[id="' + id + '"]');
+    var options = field.opts && field.opts.options ? field.opts.options : [];
+    if (!(options instanceof Array)) options = [];
+    if (isStatus || options.length === 0) {
+      if (list && list.parentNode) list.parentNode.removeChild(list);
+      input._s = null;
+      input.removeAttribute('role');
+      input.removeAttribute('aria-autocomplete');
+      input.removeAttribute('aria-controls');
+      input.removeAttribute('aria-expanded');
+      input.removeAttribute('aria-activedescendant');
+      return;
+    }
+    if (!list) {
+      list = document.createElement('div');
+      list.id = id;
+      list.className = 'sug';
+      list.setAttribute('role', 'listbox');
+      list.hidden = true;
+      container.insertBefore(list, input.nextSibling);
+      list.addEventListener('pointerdown', function (ev) {
+        ev.preventDefault();
+        var row = ev.target;
+        if (row && row.getAttribute && row.getAttribute('role') === 'option')
+          pickSug(input, row);
+      });
+    }
+    var s = input._s;
+    if (!s || s.list !== list) s = input._s = {
+      list: list, rows: [], options: [], active: -1, open: false
+    };
+    s.options = options;
+    s.active = -1;
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', id);
+    if (!input._b) {
+      input._b = true;
+      input.onfocus = function () { renderSug(input, 1); };
+      input.oninput = function () { renderSug(input, 1); };
+      input.onblur = function () { closeSug(input); };
+      input.onkeydown = function (ev) {
+        var s = input._s;
+        if (!s) return;
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          if (!s.open) renderSug(input, 1);
+          moveSug(input, ev.key === 'ArrowDown' ? 1 : -1);
+        } else if (ev.key === 'Enter') {
+          if (s.open && s.active >= 0 && s.rows[s.active]) {
+            ev.preventDefault();
+            pickSug(input, s.rows[s.active]);
+          }
+        } else if (ev.key === 'Escape') {
+          if (s.open) {
+            ev.preventDefault();
+            closeSug(input);
+          }
+        } else if (ev.key === 'Tab') {
+          closeSug(input);
+        }
+      };
+    }
+    renderSug(input);
   }
 
   /** Rebuild a select or radio control's choices in place, retaining its value. */
@@ -2062,12 +2162,20 @@ var parasol = (function () {
     labelEl.setAttribute('for', input.id);
     var container = document.createElement('div');
     container.appendChild(labelEl);
-    container.appendChild(input);
+    var host = container;
+    if (type === 'text') {
+      host = document.createElement('div');
+      host.className = 'sug-wrap';
+      host.appendChild(input);
+      container.appendChild(host);
+    } else {
+      container.appendChild(input);
+    }
     addHelperText(container, input.id, opts.help, input);
     if (rangeOutput) {
       container.appendChild(rangeOutput);
     }
-    if (type === 'text') syncTextSuggestions(input, container, field, effectivePrefix, isStatus);
+    if (type === 'text') syncTextSuggestions(input, host, field, effectivePrefix, isStatus);
     return container;
   }
 

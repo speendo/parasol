@@ -104,22 +104,22 @@ async function openWifi(page) {
   await page.locator('#wifi summary').click()
 }
 
-async function observeDatalist(page) {
+async function observeSuggestions(page) {
   await page.evaluate(() => {
-    window.__datalistRemoved = false
-    window.__datalistAdded = false
-    var dl = document.getElementById('wifi.ssid-suggestions')
+    window.__suggestionsRemoved = false
+    window.__suggestionsAdded = false
+    var list = document.getElementById('wifi.ssid-suggestions')
     new MutationObserver(function (records) {
       for (var i = 0; i < records.length; i++) {
-        if (records[i].removedNodes.length) window.__datalistRemoved = true
-        if (records[i].addedNodes.length) window.__datalistAdded = true
+        if (records[i].removedNodes.length) window.__suggestionsRemoved = true
+        if (records[i].addedNodes.length) window.__suggestionsAdded = true
       }
-    }).observe(dl, { childList: true })
+    }).observe(list, { childList: true })
   })
 }
 
-function datalistRefreshed(page) {
-  return page.evaluate(() => window.__datalistRemoved && window.__datalistAdded)
+function suggestionsRefreshed(page) {
+  return page.evaluate(() => window.__suggestionsRemoved && window.__suggestionsAdded)
 }
 
 test('Wi-Fi controls render in schema order with the expected help', async ({ page }) => {
@@ -149,7 +149,7 @@ test('Scan refreshes SSID options, repeats identically, and counts down cooldown
   const scan = page.locator('[id="action-wifi.scan"]')
   const join = page.locator('[id="action-wifi.join"]')
   const scanHelp = page.locator('[id="action-wifi.scan-helper"]')
-  const options = page.locator('[id="wifi.ssid-suggestions"] option')
+  const options = page.locator('[id="wifi.ssid-suggestions"] [role="option"]')
   const status = page.locator('#status-text')
 
   await page.evaluate(() => {
@@ -164,7 +164,6 @@ test('Scan refreshes SSID options, repeats identically, and counts down cooldown
   await expect(scan).toBeDisabled()
   await expect(join).toBeDisabled()
   await expect(options).toHaveCount(3)
-  await expect(options.first()).toHaveAttribute('value', 'HomeNet')
   await expect(options.first()).toHaveText('HomeNet (-48 dBm)')
   await expect(status).toHaveText('Found 3 networks')
   await expect(scanHelp).toHaveText(/Try again in [123] s/)
@@ -177,11 +176,11 @@ test('Scan refreshes SSID options, repeats identically, and counts down cooldown
   expect(helps).toContain('Try again in 2 s')
   expect(helps).toContain('Try again in 1 s')
 
-  await observeDatalist(page)
+  await observeSuggestions(page)
   await scan.click()
   await expect(scan).toBeDisabled()
   await expect(join).toBeDisabled()
-  await expect.poll(() => datalistRefreshed(page)).toBe(true)
+  await expect.poll(() => suggestionsRefreshed(page)).toBe(true)
   await expect(status).toHaveText('Found 3 networks')
   await expect(options).toHaveCount(3)
 })
@@ -295,7 +294,7 @@ test('Reset during Scan cancels it, clears options, and restores buttons', async
   await expect(page.locator('[id="action-wifi.join"]')).toBeEnabled()
   await expect(page.locator('[id="action-wifi.scan-helper"]')).toHaveText(
     'Find nearby 2.4 GHz networks')
-  await expect(page.locator('[id="wifi.ssid-suggestions"] option')).toHaveCount(0)
+  await expect(page.locator('[id="wifi.ssid-suggestions"] [role="option"]')).toHaveCount(0)
   await page.waitForTimeout(1200)
   const added = consoleLines.slice(beforeReset)
   expect(added.some(line => line.includes('Found 3 networks'))).toBe(false)

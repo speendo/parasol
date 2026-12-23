@@ -914,7 +914,7 @@ describe('ordered controls and buttons', () => {
     expect(document.querySelector('[name="wifi.mode"]').value).toBe('ap')
   })
 
-  it('renders text options as a datalist without changing the value', () => {
+  it('renders text options as an accessible listbox without changing the value', () => {
     settings({
       wifi: {
         label: 'WiFi',
@@ -928,19 +928,173 @@ describe('ordered controls and buttons', () => {
     var input = document.querySelector('[name="wifi.ssid"]')
     var list = document.getElementById('wifi.ssid-suggestions')
     expect(list).toBeTruthy()
-    expect(list.tagName).toBe('DATALIST')
-    expect(input.getAttribute('list')).toBe('wifi.ssid-suggestions')
+    expect(list.tagName).toBe('DIV')
+    expect(list.getAttribute('role')).toBe('listbox')
+    expect(list.hidden).toBe(true)
+    expect(input.getAttribute('role')).toBe('combobox')
+    expect(input.getAttribute('aria-autocomplete')).toBe('list')
+    expect(input.getAttribute('aria-controls')).toBe('wifi.ssid-suggestions')
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+    expect(input.hasAttribute('list')).toBe(false)
     expect(input.value).toBe('home')
-    expect(input.closest('div')).toBe(list.parentNode)
-    var opts = list.querySelectorAll('option')
-    expect(opts.length).toBe(2)
-    expect(opts[0].value).toBe('home')
-    expect(opts[0].textContent).toBe('Home Network')
-    expect(opts[1].value).toBe('cafe')
-    expect(opts[1].textContent).toBe('Cafe Guest')
+    var rows = list.querySelectorAll('[role="option"]')
+    expect(rows.length).toBe(2)
+    expect(rows[0].textContent).toBe('Home Network')
+    expect(rows[1].textContent).toBe('Cafe Guest')
   })
 
-  it('replaces datalist options while preserving typed text and draft state', () => {
+  it('filters suggestions on focus and input and restores all on empty input', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: '',
+          options: [
+            ['home', 'Home Network'],
+            ['cafe', 'Cafe Guest'],
+            ['bakery', 'Bakery'],
+          ]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    var list = document.getElementById('wifi.ssid-suggestions')
+
+    input.focus()
+    expect(list.hidden).toBe(false)
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+    expect(list.querySelectorAll('[role="option"]').length).toBe(3)
+
+    input.value = 'cafe'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    var rows = list.querySelectorAll('[role="option"]')
+    expect(rows.length).toBe(1)
+    expect(rows[0].textContent).toBe('Cafe Guest')
+    expect(list.hidden).toBe(false)
+
+    input.value = 'network'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    rows = list.querySelectorAll('[role="option"]')
+    expect(rows.length).toBe(1)
+    expect(rows[0].textContent).toBe('Home Network')
+
+    input.value = 'does-not-exist'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(list.hidden).toBe(true)
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(list.querySelectorAll('[role="option"]').length).toBe(3)
+    expect(list.hidden).toBe(false)
+
+    input.blur()
+    expect(list.hidden).toBe(true)
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('renders untrusted option values and labels as text without HTML injection', () => {
+    var evil = '<img src=x onerror=window.__xss=1>'
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: '',
+          options: [
+            ['<b>bad</b>', evil],
+            ['plain', 'Plain'],
+          ]
+        }]
+      }
+    })
+    var list = document.getElementById('wifi.ssid-suggestions')
+    var rows = list.querySelectorAll('[role="option"]')
+    expect(rows[0].textContent).toBe(evil)
+    expect(rows[0].querySelector('*')).toBeNull()
+    expect(document.querySelector('img')).toBeNull()
+    expect(rows[1].textContent).toBe('Plain')
+    expect(window.__xss).toBeUndefined()
+  })
+
+  it('selects a suggestion by pointerdown without applying or marking dirty', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: '',
+          options: [['home', 'Home Network'], ['cafe', 'Cafe Guest']]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    var list = document.getElementById('wifi.ssid-suggestions')
+    input.focus()
+    var row = list.querySelector('[role="option"]')
+    var inputs = 0
+    var changes = 0
+    input.addEventListener('input', function () { inputs++ })
+    input.addEventListener('change', function () { changes++ })
+    var ev = new Event('pointerdown', { bubbles: true, cancelable: true })
+    row.dispatchEvent(ev)
+
+    expect(ev.defaultPrevented).toBe(true)
+    expect(input.value).toBe('home')
+    expect(inputs).toBe(1)
+    expect(changes).toBe(0)
+    expect(list.hidden).toBe(true)
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(input)
+    expect(window.__test.dirty).toBe(false)
+    expect(window.getPending()).toEqual({ 'wifi.ssid': 'home' })
+  })
+
+  it('supports keyboard navigation, selection, escape, and tab close', () => {
+    settings({
+      wifi: {
+        label: 'WiFi',
+        ssid: ['text', 'SSID', {
+          value: '',
+          options: [['a', 'Alpha'], ['b', 'Beta'], ['c', 'Gamma']]
+        }]
+      }
+    })
+    var input = document.querySelector('[name="wifi.ssid"]')
+    var list = document.getElementById('wifi.ssid-suggestions')
+    function key(name) {
+      var ev = new KeyboardEvent('keydown', {
+        key: name, bubbles: true, cancelable: true
+      })
+      input.dispatchEvent(ev)
+      return ev
+    }
+    input.focus()
+    key('ArrowUp')
+    expect(list.hidden).toBe(false)
+    var rows = list.querySelectorAll('[role="option"]')
+    expect(rows[2].getAttribute('aria-selected')).toBe('true')
+    expect(input.getAttribute('aria-activedescendant')).toBe(rows[2].id)
+    key('ArrowDown')
+    expect(rows[0].getAttribute('aria-selected')).toBe('true')
+    key('ArrowDown')
+    expect(rows[1].getAttribute('aria-selected')).toBe('true')
+    key('ArrowUp')
+    expect(rows[0].getAttribute('aria-selected')).toBe('true')
+    key('Enter')
+    expect(input.value).toBe('a')
+    expect(list.hidden).toBe(true)
+
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    key('ArrowDown')
+    key('Escape')
+    expect(list.hidden).toBe(true)
+
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    key('ArrowDown')
+    key('Tab')
+    expect(list.hidden).toBe(true)
+  })
+
+  it('replaces listbox options in place and preserves typed text and draft state', () => {
     settings({
       wifi: {
         label: 'WiFi',
@@ -952,29 +1106,33 @@ describe('ordered controls and buttons', () => {
     })
     var input = document.querySelector('[name="wifi.ssid"]')
     var list = document.getElementById('wifi.ssid-suggestions')
-    input.value = 'draft'
+    var firstRow = list.querySelector('[role="option"]')
+    input.value = 'e'
     window.__test.dirty = true
     var events = 0
     input.addEventListener('input', function () { events++ })
     input.addEventListener('change', function () { events++ })
 
     optionsPatch('wifi', 'ssid', [['new', 'New Network'], ['cafe', 'Cafe']])
-
     expect(document.getElementById('wifi.ssid-suggestions')).toBe(list)
-    var opts = list.querySelectorAll('option')
-    expect(opts.length).toBe(2)
-    expect(opts[0].value).toBe('new')
-    expect(opts[0].textContent).toBe('New Network')
-    expect(opts[1].value).toBe('cafe')
-    expect(opts[1].textContent).toBe('Cafe')
-    expect(input.value).toBe('draft')
+    var rows = list.querySelectorAll('[role="option"]')
+    expect(rows.length).toBe(2)
+    expect(rows[0].textContent).toBe('New Network')
+    expect(rows[1].textContent).toBe('Cafe')
+    expect(rows[0]).not.toBe(firstRow)
+
+    var secondRow = rows[0]
+    optionsPatch('wifi', 'ssid', [['new', 'New Network'], ['cafe', 'Cafe']])
+    expect(document.getElementById('wifi.ssid-suggestions')).toBe(list)
+    expect(list.querySelector('[role="option"]')).not.toBe(secondRow)
+    expect(input.value).toBe('e')
     expect(window.__test.dirty).toBe(true)
-    expect(window.getPending()).toEqual({ 'wifi.ssid': 'draft' })
+    expect(window.getPending()).toEqual({ 'wifi.ssid': 'e' })
     expect(window.__test.groups[0].fields[0].opts.value).toBe('home')
     expect(events).toBe(0)
   })
 
-  it('removes text suggestions when options are cleared and recreates them later', () => {
+  it('removes listbox when options are cleared and recreates it later', () => {
     settings({
       wifi: {
         label: 'WiFi',
@@ -985,25 +1143,27 @@ describe('ordered controls and buttons', () => {
       }
     })
     var input = document.querySelector('[name="wifi.ssid"]')
-    input.value = 'draft'
+    input.value = 'a'
     window.__test.dirty = true
 
     optionsPatch('wifi', 'ssid', [])
-    expect(input.hasAttribute('list')).toBe(false)
+    expect(input.hasAttribute('role')).toBe(false)
+    expect(input.hasAttribute('aria-controls')).toBe(false)
+    expect(input.hasAttribute('aria-expanded')).toBe(false)
     expect(document.getElementById('wifi.ssid-suggestions')).toBeNull()
-    expect(input.value).toBe('draft')
+    expect(input.value).toBe('a')
     expect(window.__test.dirty).toBe(true)
 
     optionsPatch('wifi', 'ssid', [['again', 'Again']])
     var list = document.getElementById('wifi.ssid-suggestions')
     expect(list).toBeTruthy()
-    expect(input.getAttribute('list')).toBe('wifi.ssid-suggestions')
-    expect(list.querySelectorAll('option').length).toBe(1)
-    expect(list.querySelector('option').value).toBe('again')
-    expect(list.querySelector('option').textContent).toBe('Again')
-    expect(input.value).toBe('draft')
+    expect(list.getAttribute('role')).toBe('listbox')
+    expect(input.getAttribute('role')).toBe('combobox')
+    expect(list.querySelectorAll('[role="option"]').length).toBe(1)
+    expect(list.querySelector('[role="option"]').textContent).toBe('Again')
+    expect(input.value).toBe('a')
     expect(window.__test.dirty).toBe(true)
-    expect(window.getPending()).toEqual({ 'wifi.ssid': 'draft' })
+    expect(window.getPending()).toEqual({ 'wifi.ssid': 'a' })
   })
 
   it('does not set dirty when updating text suggestions from false', () => {
@@ -1022,7 +1182,7 @@ describe('ordered controls and buttons', () => {
     expect(window.getPending()).toEqual({})
   })
 
-  it('keeps a developer-supplied list attribute when clearing suggestions', () => {
+  it('keeps a developer-supplied list attribute when suggestions are absent', () => {
     settings({
       wifi: {
         label: 'WiFi',
@@ -1051,7 +1211,7 @@ describe('ordered controls and buttons', () => {
       }
     })
     var input = document.querySelector('[name="wifi.ssid"]')
-    input.value = 'draft'
+    input.value = 'o'
     window.__test.dirty = true
 
     settings({
@@ -1064,10 +1224,9 @@ describe('ordered controls and buttons', () => {
       }
     }, true)
     var list = document.getElementById('wifi.ssid-suggestions')
-    expect(list.querySelectorAll('option').length).toBe(1)
-    expect(list.querySelector('option').value).toBe('other')
-    expect(list.querySelector('option').textContent).toBe('Other')
-    expect(input.value).toBe('draft')
+    expect(list.querySelectorAll('[role="option"]').length).toBe(1)
+    expect(list.querySelector('[role="option"]').textContent).toBe('Other')
+    expect(input.value).toBe('o')
     expect(window.__test.dirty).toBe(true)
 
     settings({
@@ -1076,9 +1235,9 @@ describe('ordered controls and buttons', () => {
         ssid: ['text', 'SSID', { value: 'home' }]
       }
     }, true)
-    expect(input.hasAttribute('list')).toBe(false)
+    expect(input.hasAttribute('role')).toBe(false)
     expect(document.getElementById('wifi.ssid-suggestions')).toBeNull()
-    expect(input.value).toBe('draft')
+    expect(input.value).toBe('o')
   })
 
   it('does not add suggestion lists to plain text fields', () => {
@@ -1090,9 +1249,9 @@ describe('ordered controls and buttons', () => {
       }
     })
 
-    expect(document.querySelector('[name="wifi.ssid"]').hasAttribute('list')).toBe(false)
-    expect(document.querySelector('[name="wifi.note"]').hasAttribute('list')).toBe(false)
-    expect(document.querySelector('datalist')).toBeNull()
+    expect(document.querySelector('[name="wifi.ssid"]').hasAttribute('role')).toBe(false)
+    expect(document.querySelector('[name="wifi.note"]').hasAttribute('role')).toBe(false)
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
   })
 
   it('binds settings groups whose id starts with st-', () => {
@@ -1137,12 +1296,12 @@ describe('ordered controls and buttons', () => {
     })
     var statusInput = document.querySelector('[name="st-wifi.current"]')
     expect(statusInput).toBeTruthy()
-    expect(statusInput.hasAttribute('list')).toBe(false)
+    expect(statusInput.hasAttribute('role')).toBe(false)
     expect(document.getElementById('st-wifi.current-suggestions')).toBeNull()
     expect(document.getElementById('wifi.ssid-suggestions')).toBeTruthy()
 
     optionsPatch('wifi', 'current', [['other', 'Other']])
-    expect(statusInput.hasAttribute('list')).toBe(false)
+    expect(statusInput.hasAttribute('role')).toBe(false)
     expect(document.getElementById('st-wifi.current-suggestions')).toBeNull()
   })
 })
