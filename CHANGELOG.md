@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0
+- New server-owned buttons: register with `prsl_add_button()`, update label/help/variant/outline/enabled with `prsl_set_button()`, and invoke with `POST /api/button`. Handlers are rejected for unknown, disabled, or already-running actions; buttons never enter values, dirty state, Save/Reset, or status.
+- New replaceable choices: `prsl_add_field_opts()` accepts initial select/radio options and editable text suggestions (validating type/status/count/duplicates before adding the field); `prsl_set_field_options()` replaces lists at runtime with library-owned copies. Group snapshots now include ordered button entries alongside fields.
+- Wire additions: `["button", label, opts]` settings entries, `type:"button"` patches, and `type:"options"` patches. Existing field value handling is unchanged; custom clients must ignore button entries in values.
+- Client: accessible client-rendered suggestion combobox for editable text with options (no native datalist dependency); options patches update forms without touching values or drafts. Client gzip: `index.html` 2,460 + `app.min.js` 10,500 + `pico.jade.min.css` 11,141 = 24,101 bytes vs 23,297 baseline (**+804**, budget 1,024, deterministic `gzip -9 -n`).
+- Examples: new focused `examples/wifi` (management AP, async Scan suggestions, Save-only persistence, explicit Join, failure/cooldown/busy handling); `examples/demo` reaches preview/showcase parity for Wi-Fi scan/join buttons and suggestions. Both examples start scans with `esp_wifi_scan_start()` and complete via `ARDUINO_EVENT_WIFI_SCAN_DONE`, avoiding Arduino's premature async scan timeout while connected; verified on ESP32-S3 with 16 networks in ~4.2 s.
+- Docs and adoption: rewritten canonical `API_REFERENCE.md`, split `WS_PROTOCOL.md`/`docs/reference/`/`docs/guides/quick-start.md`, portable `skills/parasol/SKILL.md` with README install paths, and self-describing release packaging (`scripts/package_release.py`).
+- Tests/release: reference, skill, package-guard, native option-validation, and schema parity coverage; ESP32-S3 hardware record in `docs/release/0.12-hardware.md`; hardware scan bug fixed in `examples/demo` and `examples/wifi`.
+
 ## 0.11.0
 - Release: document the pre-1.0 stability policy, normalize “Wi-Fi” wording across defaults/docs, and add the inline navigation divider.
 - UI: replace archived Pico CSS 2.1.1 with the maintained Blades CSS Pico fork v3.1.4. Keep the `/pico.jade.min.css` path; add configurable `colors` in `parasol_config.json` with Jade defaults, plus semantic `--prsl-warning-color`/`--prsl-danger-color` tokens.

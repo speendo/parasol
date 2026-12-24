@@ -50,10 +50,15 @@ npm run build
 
 | Document | Audience | Content |
 |---|---|---|
-| [`API_REFERENCE.md`](API_REFERENCE.md) | ESP32 firmware developers | C API reference with doxygen examples — group registration, field types, save callbacks, dirty check, runtime value access |
-| [`WS_PROTOCOL.md`](WS_PROTOCOL.md) | Developers debugging WebSocket traffic | Message format reference — status, settings, apply, ack, sync, error payloads, recovery |
-| [`examples/demo/README.md`](examples/demo/README.md) | Firmware developers | Complete demo/adaptation guide |
-| [`docs/reference/field-format.md`](docs/reference/field-format.md) | Developers and custom clients | Field array, opts, and status payload format |
+| [`docs/guides/quick-start.md`](docs/guides/quick-start.md) | New firmware developers | Guided walkthrough of the minimal working example |
+| [`API_REFERENCE.md`](API_REFERENCE.md) | ESP32 firmware developers | Canonical C API reference — lifecycle, groups, fields, buttons, uploads, callbacks, runtime access |
+| [`WS_PROTOCOL.md`](WS_PROTOCOL.md) | Developers debugging WebSocket traffic | Message format reference — status, settings, apply, ack, sync, button/options patches, uploads |
+| [`docs/reference/behavior.md`](docs/reference/behavior.md) | Firmware developers and client authors | Draft/store/persisted layers, dirty/save/reset semantics, task contexts |
+| [`docs/reference/configuration.md`](docs/reference/configuration.md) | Firmware developers | `parasol_config.json` and generated asset behavior |
+| [`docs/reference/field-format.md`](docs/reference/field-format.md) | Developers and custom clients | Field/button entries, opts, replaceable options, status and upload payloads |
+| [`examples/demo/README.md`](examples/demo/README.md) | Firmware developers | Complete demo/adaptation guide (LED, Wi-Fi scan/join, upload, status, serial) |
+| [`examples/wifi/README.md`](examples/wifi/README.md) | Firmware developers | Focused Wi-Fi scan/Save/Join example |
+| [`skills/parasol/SKILL.md`](skills/parasol/SKILL.md) | AI agents integrating Parasol | Portable agent operating guide and version-aware reference map |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Contributors | Living list of open work before/after 1.0, deferred items, and resolved/superseded decisions |
 | [`docs/superpowers/specs/2026-06-18-unified-settings-design.md`](docs/superpowers/specs/2026-06-18-unified-settings-design.md) | Contributors | Full architecture spec, API contract, JSON wire format, state machine *(internal design artifact — may reference superseded APIs)* |
 
@@ -109,27 +114,28 @@ lib_deps = https://github.com/speendo/parasol.git#v0.12.0
 >
 > **Dependencies:** list only ESPAsyncWebServer (the actively maintained `esp32async` fork — me-no-dev's original is archived) in `lib_deps`. Do **not** list cJSON — it ships inside the Arduino-ESP32 core (ESP-IDF's `json` component; ESP-IDF CMake users get it via `REQUIRES cJSON`). A separately-installed cJSON package is both unnecessary and harmful: `DaveGamble/cJSON` is not on the PlatformIO registry (unresolvable), and republished copies bundle their own `test.c`/`fuzzing` `main()`s that break the final link. Do **not** list `AsyncTCP` explicitly — the fork resolves its transport transitively. If you pull the superseded `me-no-dev/ESPAsyncWebServer@^3.6` tree (which drags in RP2040 ports), add `lib_ignore = AsyncTCP_RP2040W` to keep the RP2040 transport out of an ESP32 build.
 
-## Upgrading from 0.10
+## Upgrading from 0.11
 
-- **UI/CSS:** Blades CSS Pico fork + configurable `colors` in
-  `parasol_config.json`; regenerate assets after customizing config/index.
-- **Client:** footer status row, server-change dialog, same-tab upload
-  suppression; another tab still gets the dialog.
-- **Demo:** `examples/demo`, the shared demo preview (`PARASOL_DEMO=1`), and the
-  static showcase.
-- **Wire:** no new wire-format change is required for 0.11; custom clients from
-  0.9 should also read [Upgrading from 0.9](#upgrading-from-09).
-
-## Upgrading from 0.9
-
-- **Wire (custom clients):** protocol errors are now `type:"message"` with
-  `level:"error"` instead of `type:"error"`. Update any client that parses the
-  old frame.
-- **Client fixes:** the reconnect error clears when the socket opens, the range
-  readout follows programmatic updates, Save is blocked while the
-  server-change prompt is open, and a reboot reconnects after 8 seconds.
-- **`prsl_stop()` is a shutdown call,** not a reboot step — see
-  [`API_REFERENCE.md`](API_REFERENCE.md).
+- **API:** add server-owned buttons with `prsl_add_button` / `prsl_set_button`
+  and the `POST /api/button` route. Buttons never store values, do not
+  participate in Save/Reset/dirty/status, and are enforced on the device.
+- **Choices:** add initial options via `prsl_add_field_opts` and replace option
+  lists at runtime with `prsl_set_field_options` (select, radio, and editable
+  text suggestions). The library copies runtime option strings; callers can
+  release their buffers immediately.
+- **Wire additions (custom clients):** settings groups may now contain ordered
+  `["button", label, opts]` entries; buttons patch via `type:"button"` and
+  options via `type:"options"`. Custom clients must ignore button entries in
+  value handling. See [`WS_PROTOCOL.md`](WS_PROTOCOL.md) and
+  [`docs/reference/field-format.md`](docs/reference/field-format.md).
+- **Client:** replaceable options and the accessible suggestion combobox work
+  without browser-native datalist; deterministic gzip total is +804 bytes.
+- **Examples and docs:** new focused `examples/wifi` scan/Save/Join example,
+  demo parity for Wi-Fi buttons/suggestions, rewritten references and guides,
+  portable agent skill, and a self-describing release tarball. The example
+  firmware now starts async scans with `esp_wifi_scan_start()` and completes
+  them on `ARDUINO_EVENT_WIFI_SCAN_DONE`.
+- Older upgrade notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Troubleshooting
 

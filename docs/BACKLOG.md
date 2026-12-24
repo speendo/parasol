@@ -6,7 +6,7 @@ outstanding. Add items here instead of leaving them buried in prose.
 
 Legend: `[ ]` open · `[~]` in progress · `[x]` done · `[-]` dropped/superseded
 
-Last updated: 2026-12-20
+Last updated: 2026-12-24
 
 ## 0.10 scope
 
@@ -128,9 +128,20 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
 
 ## 0.12.0 gates
 
-- [ ] **Reviewed method reference.** Clear usage/reference docs for users and
-  agents.
-- [ ] **Agent skill file.** Skill describing how to use/adopt Parasol.
+- [x] **Reviewed method reference.** Canonical `API_REFERENCE.md` plus focused
+  behavior, configuration, field-format, protocol, quick-start, and upgrade
+  guidance.
+- [x] **Agent skill file.** Portable `skills/parasol/SKILL.md`, README install
+  paths, packaged offline docs, and ESP32 compile smoke fixture.
+- [x] **Buttons and replaceable choices.** Server-owned buttons,
+  `prsl_add_field_opts()` validation, runtime `prsl_set_field_options()`,
+  ordered group controls, and client suggestion combobox.
+- [x] **Wi-Fi recipe and demo parity.** Focused `examples/wifi`, demo Wi-Fi
+  Scan/Join parity, and the hardware scan-completion fix (`esp_wifi_scan_start`
+  + scan-done event).
+- [x] **Hardware and packaging gates.** ESP32-S3 verification recorded in
+  `docs/release/0.12-hardware.md`; self-describing release package validated;
+  client gzip +804 bytes within the 1,024-byte budget.
 
 ## 0.13.0+ direction
 

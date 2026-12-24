@@ -15,7 +15,19 @@ def test_readme_has_stability_and_release_install_path():
     assert f"{tag}/parasol-{tag}.tar.gz" in text
     assert f"https://github.com/speendo/parasol.git#{tag}" in text
     assert "v0.9.0" not in text
-    assert "## Upgrading from 0.10" in text
+    assert "## Upgrading from 0.11" in text
+    assert "## Upgrading from 0.10" not in text
+    assert "## Upgrading from 0.9" not in text
+    for link in (
+        "docs/guides/quick-start.md",
+        "docs/reference/behavior.md",
+        "docs/reference/configuration.md",
+        "docs/reference/field-format.md",
+        "skills/parasol/SKILL.md",
+        "examples/wifi/README.md",
+    ):
+        assert link in text
+    assert "Older upgrade notes" in text
     assert "Arduino IDE" in text
     assert "PARASOL_DEMO=1" in text
 
