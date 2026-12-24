@@ -220,7 +220,7 @@ static void register_fields(void) {
     static const prsl_field_opts_t password_opts = {
         .on_get = get_password,
         .on_set = on_wifi_set,
-        .help   = "8–63 characters; applied on blur and never shown again",
+        .help   = "8–63 characters; sent once on blur, masked after; Save persists",
         .attrs  = "{'maxlength':64}",
     };
     prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
