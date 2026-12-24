@@ -374,9 +374,8 @@
     if (key === "wifi.password") {
       if (typeof value !== "string") return {value: current, rejected: true};
       if (value === "" || /^\*+$/.test(value)) return {value: current};
-      if (value.length < 8 || value.length > 63) {
-        return {value: current, message: "Password must be 8–63 characters"};
-      }
+      if (value.length < 8 || value.length > 63)
+        return {value: current};
       password = value;
       return {value: MASK};
     }

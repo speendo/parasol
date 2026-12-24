@@ -126,10 +126,10 @@ def test_apply_masks_password():
     assert value == "********"
     value, msg = demo.apply("wifi.password", "short", ctx)
     assert value == "********"
-    assert "8" in msg
+    assert msg is None
     value, msg = demo.apply("wifi.password", "x" * 64, ctx)
     assert value == "********"
-    assert "8" in msg
+    assert msg is None
     assert demo.password == "secret123"
 
 

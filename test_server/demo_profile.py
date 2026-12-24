@@ -115,7 +115,7 @@ class DemoRuntime:
             if not isinstance(value, str) or value == "" or (value and set(value) == {"*"}):
                 return current, None
             if len(value) < PASS_MIN or len(value) > PASS_MAX:
-                return current, "Password must be 8–63 characters"
+                return current, None
             self.password = value
             return MASK, None
         if key in ("led.mono_pin", "led.rgb_pin"):
