@@ -23,7 +23,7 @@ BANNER = (
     '<br><span id="showcase-wifi-hint">Wi-Fi demo: Scan lists HomeNet, CafeGuest, '
     "and Neighbours Wi-Fi. Join connects to HomeNet or CafeGuest; Neighbours Wi-Fi "
     "fails authentication (check the password), and a password of fail fails for "
-    "any SSID. Passwords must be 8–63 characters.</span></aside>"
+    "any SSID.</span></aside>"
 )
 
 
