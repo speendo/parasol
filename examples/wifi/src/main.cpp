@@ -12,6 +12,7 @@
 #include <nvs.h>
 #include <nvs_flash.h>
 #include <esp_random.h>
+#include <esp_wifi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -26,6 +27,7 @@
 
 #define SCAN_START_DELAY_MS    100
 #define SCAN_COOLDOWN_MS       3000
+#define SCAN_TIMEOUT_MS        15000
 #define SCAN_INPUT_MAX         32
 #define SCAN_MAX_OPTIONS       16
 #define JOIN_START_DELAY_MS    250
@@ -69,9 +71,12 @@ static int g_scan_state = SCAN_IDLE;
 static volatile bool g_scan_start_req;
 static volatile bool g_scan_cancel_req;
 static unsigned long g_scan_start_at;
+static unsigned long g_scan_started_at;
 static unsigned long g_scan_cooldown_at;
 static unsigned long g_scan_tick_at;
 static int g_scan_help_secs;
+static volatile bool g_scan_done;
+static volatile int g_scan_found;
 
 static void set_wifi_button(const char *key, const char *label, const char *help,
                             prsl_button_variant_t variant, bool enabled);
@@ -394,7 +399,11 @@ static void scan_loop(void) {
     if (g_scan_cancel_req) {
         g_scan_cancel_req = false;
         g_scan_start_req = false;
-        if (g_scan_state == SCAN_RUNNING) WiFi.scanDelete();
+        if (g_scan_state == SCAN_RUNNING) {
+            esp_wifi_scan_stop();
+            WiFi.scanDelete();
+        }
+        g_scan_done = false;
         g_scan_state = SCAN_IDLE;
         g_scan_help_secs = 0;
         prsl_set_field_options("wifi", "ssid", NULL, 0);
@@ -410,25 +419,45 @@ static void scan_loop(void) {
     }
     if (g_scan_state == SCAN_PENDING) {
         if (now >= g_scan_start_at) {
-            int rc = WiFi.scanNetworks(true);
-            if (rc == WIFI_SCAN_RUNNING) {
+            /* Start the scan directly so ESP-IDF reports completion; Arduino's
+             * async scanComplete() times out after max_ms_per_chan * 20 (6 s by
+             * default), which is too short for a full connected scan. */
+            wifi_scan_config_t config = {};
+            config.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+            config.scan_time.active.min = 100;
+            config.scan_time.active.max = 300;
+            g_scan_done = false;
+            g_scan_found = 0;
+            WiFi.scanDelete();
+            if (esp_wifi_scan_start(&config, false) == ESP_OK) {
                 g_scan_state = SCAN_RUNNING;
+                g_scan_started_at = now;
                 refresh_wifi_buttons();
             } else {
+                WiFi.scanDelete();
                 scan_fail();
             }
         }
         return;
     }
     if (g_scan_state == SCAN_RUNNING) {
-        int n = WiFi.scanComplete();
-        if (n == WIFI_SCAN_RUNNING) return;
-        if (n < 0) {
+        if (g_scan_done) {
+            g_scan_done = false;
+            if (g_scan_found < 0) {
+                WiFi.scanDelete();
+                scan_fail();
+                return;
+            }
+            scan_finish(g_scan_found);
+            return;
+        }
+        if (now - g_scan_started_at >= SCAN_TIMEOUT_MS) {
+            esp_wifi_scan_stop();
             WiFi.scanDelete();
+            g_scan_done = false;
             scan_fail();
             return;
         }
-        scan_finish(n);
         return;
     }
     if (g_scan_state == SCAN_COOLDOWN) {
@@ -452,8 +481,13 @@ static void scan_loop(void) {
 /* ── Join state ───────────────────────────────────────────────────────── */
 
 static void on_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
-    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+    if (event == ARDUINO_EVENT_WIFI_SCAN_DONE) {
+        g_scan_found = info.wifi_scan_done.status == 0
+            ? (int)info.wifi_scan_done.number : -1;
+        g_scan_done = true;
+    } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
         g_disconnect_reason = info.wifi_sta_disconnected.reason;
+    }
 }
 
 static void publish_status(void) {
