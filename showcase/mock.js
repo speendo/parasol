@@ -6,7 +6,7 @@
       !SCHEMA.status || typeof SCHEMA.status !== "object") {
     throw new Error("PARASOL_DEMO_SCHEMA missing or malformed");
   }
-  var MASK = "********";
+  var MISSING = {};
   var AP_PASS = "A1B2-C3D4-E5F6-7A8B";
   var HOME_IP = "192.168.1.42";
   var FAILED_AUTH = "Failed: authentication";
@@ -45,7 +45,7 @@
   seed(status, SCHEMA.status || {});
 
   var saved = clone(applied);
-  var password = applied["wifi.password"] === MASK ? "homenet-pass" : "";
+  var password = typeof applied["wifi.password"] === "string" ? applied["wifi.password"] : "";
   var savedPassword = password;
   var wifi = status["device.wifi"];
   var home_ip = status["device.home_ip"];
@@ -279,6 +279,15 @@
           if (buttonState[key]) grp[k] = clone(buttonState[key]);
           continue;
         }
+        if (grp[k] && grp[k][0] === "password") {
+          var popts = grp[k][2] && typeof grp[k][2] === "object" ? grp[k][2] : {};
+          var pval = Object.prototype.hasOwnProperty.call(applied, key)
+            ? applied[key] : popts.value;
+          delete popts.value;
+          popts.set = typeof pval === "string" && pval !== "";
+          grp[k][2] = popts;
+          continue;
+        }
         if (Object.prototype.hasOwnProperty.call(applied, key) && grp[k] && grp[k][2]) {
           grp[k][2].value = applied[key];
         }
@@ -298,6 +307,15 @@
       for (var k in grp) {
         if (k === "label") continue;
         var key = g + "." + k;
+        if (grp[k] && grp[k][0] === "password") {
+          var sopts = grp[k][2] && typeof grp[k][2] === "object" ? grp[k][2] : {};
+          var sval = Object.prototype.hasOwnProperty.call(status, key)
+            ? status[key] : sopts.value;
+          delete sopts.value;
+          sopts.set = typeof sval === "string" && sval !== "";
+          grp[k][2] = sopts;
+          continue;
+        }
         if (Object.prototype.hasOwnProperty.call(status, key) && grp[k] && grp[k][2]) {
           grp[k][2].value = status[key];
         }
@@ -369,15 +387,33 @@
     return v === 0 || (v >= 6 && v <= 11) || v === 12 || v === 15;
   }
 
+  function passwordIntent(opts) {
+    if (!opts || typeof opts !== "object" ||
+        !Object.prototype.hasOwnProperty.call(opts, "value")) {
+      return {intent: "keep", value: MISSING};
+    }
+    var v = opts.value;
+    if (v === null) return {intent: "clear", value: null};
+    if (typeof v === "string") {
+      if (v === "") return {intent: "keep", value: MISSING};
+      return {intent: "set", value: v};
+    }
+    return {intent: "reject", value: null};
+  }
+
   function applyField(key, value) {
     var current = applied[key];
     if (key === "wifi.password") {
-      if (typeof value !== "string") return {value: current, rejected: true};
-      if (value === "" || /^\*+$/.test(value)) return {value: current};
-      if (value.length < 8 || value.length > 63)
-        return {value: current};
+      var pw = typeof current === "string" ? current : password;
+      if (value === MISSING || value === "") return {value: pw, keep: true};
+      if (value === null) {
+        password = "";
+        return {value: ""};
+      }
+      if (typeof value !== "string") return {value: pw, rejected: true};
+      if (value.length < 8 || value.length > 63) return {value: pw};
       password = value;
-      return {value: MASK};
+      return {value: value};
     }
     if (key === "led.mono_pin" || key === "led.rgb_pin") {
       if (invalidPin(value)) return {value: current, rejected: true};
@@ -429,7 +465,13 @@
         if (!Array.isArray(def) || def.length < 3) continue;
         if (def[0] === "button") continue;
         var opts = arr[2] && typeof arr[2] === "object" ? arr[2] : {};
-        entries.push({key: g + "." + k, type: def[0], value: opts.value});
+        var entry = {key: g + "." + k, type: def[0], value: opts.value};
+        if (def[0] === "password") {
+          var pi = passwordIntent(opts);
+          entry.value = pi.value;
+          entry.passwordIntent = pi.intent;
+        }
+        entries.push(entry);
       }
     }
     var d = {};
@@ -440,19 +482,31 @@
     for (var i = 0; i < entries.length; i++) {
       var en = entries[i];
       if (!rejected && en.type !== "file" && en.type !== "button") {
+        if (en.passwordIntent === "reject") {
+          e[en.key] = "rejected";
+          rejected = true;
+          continue;
+        }
+        if (en.passwordIntent === "keep") continue;
         var res = applyField(en.key, en.value);
         if (res.message) messages.push(res.message);
         if (res.rejected) {
           e[en.key] = "rejected";
           rejected = true;
-        } else {
+        } else if (!res.keep) {
           applied[en.key] = res.value;
           accepted++;
         }
       }
     }
     for (var j = 0; j < entries.length; j++) {
-      d[entries[j].key] = applied[entries[j].key];
+      var ek = entries[j].key;
+      if (entries[j].type === "password") {
+        var pv = applied[ek];
+        d[ek] = typeof pv === "string" && pv !== "";
+      } else {
+        d[ek] = applied[ek];
+      }
     }
     deliver(sock, {type: "ack", i: id, d: d, e: e});
     for (var mi = 0; mi < messages.length; mi++) {
@@ -836,10 +890,18 @@
         if (def[0] === "file" || def[0] === "button") continue;
         var key = g + "." + k;
         var opts2 = arr[2] && typeof arr[2] === "object" ? arr[2] : {};
-        var res = applyField(key, opts2.value);
+        var res;
+        if (def[0] === "password") {
+          var pi2 = passwordIntent(opts2);
+          if (pi2.intent === "reject") { rejectedKey = key; break; }
+          if (pi2.intent === "keep") continue;
+          res = applyField(key, pi2.value);
+        } else {
+          res = applyField(key, opts2.value);
+        }
         if (res.message) messages.push(res.message);
         if (res.rejected) { rejectedKey = key; break; }
-        applied[key] = res.value;
+        if (!res.keep) applied[key] = res.value;
       }
       if (rejectedKey) break;
     }
@@ -849,8 +911,11 @@
     if (rejectedKey) return response(400, "on_set rejected " + rejectedKey);
     clearDemoTimer();
 
-    var ssid = applied["wifi.ssid"];
-    var clearWifi = ssid === "";
+    var wifiBody = body.wifi;
+    var hasSsid = wifiBody && typeof wifiBody === "object" &&
+      !Array.isArray(wifiBody) &&
+      Object.prototype.hasOwnProperty.call(wifiBody, "ssid");
+    var clearWifi = hasSsid && applied["wifi.ssid"] === "";
     var wasChange = applied["demo.change"] === true;
     if (wasChange) applied["demo.change"] = false;
     if (clearWifi) {

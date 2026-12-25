@@ -139,6 +139,8 @@ test('Wi-Fi controls render in schema order with the expected help', async ({ pa
     'Find nearby 2.4 GHz networks')
   await expect(page.locator('[id="action-wifi.join-helper"]')).toHaveText(
     'Connect using the SSID and password above')
+  await expect(page.locator('[id="wifi.password-helper"]')).toHaveText(
+    '8–63 characters; stored write-only; type to replace')
   await expect(page.locator('[name="wifi.ssid"]')).toHaveValue('')
   await expect(page.locator('[name="wifi.password"]')).toHaveValue('')
 })
@@ -199,7 +201,7 @@ test('Save persists only and does not start a join', async ({ page }) => {
   await ssid.blur()
   await password.fill('wifi-pass-1')
   await password.blur()
-  await expect(password).toHaveValue('********')
+  await expect(password).toHaveValue('••••••••')
   await save.click()
   await expect(status).toHaveText('Saved 18 settings')
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
@@ -221,7 +223,7 @@ test('Join uses unsaved SSID and password, keeps dirty, and Reset restores saved
   await ssid.blur()
   await password.fill('homepass')
   await password.blur()
-  await expect(password).toHaveValue('********')
+  await expect(password).toHaveValue('••••••••')
   await expect(save).toBeVisible()
   await join.click()
   await expect(join).toBeDisabled()
@@ -392,12 +394,174 @@ test('password is masked after apply and never appears in console output', async
   await openWifi(page)
   await page.locator('[name="wifi.password"]').fill('secretpass')
   await page.locator('[name="wifi.password"]').blur()
-  await expect(page.locator('[name="wifi.password"]')).toHaveValue('********')
+  await expect(page.locator('[name="wifi.password"]')).toHaveValue('••••••••')
   await page.locator('#btn-save-apply').click()
   await expect.poll(() => consoleLines.some(line => line.includes('Saved 18 settings')), {
     timeout: 5000,
   }).toBe(true)
   expect(consoleLines.join('\n')).not.toContain('secretpass')
   expect(consoleLines.join('\n')).not.toContain('homenet-pass')
-  await expect(page.locator('[name="wifi.password"]')).toHaveValue('********')
+  await expect(page.locator('[name="wifi.password"]')).toHaveValue('••••••••')
+})
+
+test('Clear removes a stored password and Join warns until it is set again', async ({ page }) => {
+  test.setTimeout(15000)
+  await openWifi(page)
+  const ssid = page.locator('[name="wifi.ssid"]')
+  const password = page.locator('[name="wifi.password"]')
+  const clear = page.locator('[id="wifi.password-clear"]')
+  const join = page.locator('[id="action-wifi.join"]')
+  const save = page.locator('#btn-save-apply')
+  const status = page.locator('#status-text')
+
+  await expect(password).toHaveValue('')
+  await expect(clear).toHaveCount(0)
+  await ssid.fill('HomeNet')
+  await ssid.blur()
+  await password.fill('homepass')
+  await password.blur()
+  await expect(password).toHaveValue('••••••••')
+  await expect(clear).toBeVisible()
+  await clear.click()
+  await expect(password).toHaveValue('')
+  await expect(clear).toHaveCount(0)
+  await join.click()
+  await expect(status).toHaveText('Enter a Wi-Fi password')
+
+  await password.fill('homepass')
+  await password.blur()
+  await expect(password).toHaveValue('••••••••')
+  await expect(clear).toBeVisible()
+  await save.click()
+  await expect(status).toHaveText('Saved 18 settings')
+  await expect(save).toBeHidden()
+  await expect(password).toHaveValue('••••••••')
+})
+
+test('mock mirrors keep/set/clear/reject password wire semantics', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
+  const result = await page.evaluate(async () => {
+    function openSock() {
+      return new Promise(function (resolve) {
+        var ws = new WebSocket('ws://mock/api/events')
+        var msgs = []
+        ws.onmessage = function (ev) { msgs.push(JSON.parse(ev.data)) }
+        ws.onopen = function () { resolve({ws: ws, msgs: msgs}) }
+      })
+    }
+    function waitFor(sock, test) {
+      return new Promise(function (resolve, reject) {
+        var deadline = Date.now() + 2000
+        function poll() {
+          for (var i = 0; i < sock.msgs.length; i++) {
+            if (test(sock.msgs[i])) { resolve(sock.msgs[i]); return }
+          }
+          if (Date.now() > deadline) { reject(new Error('timeout')); return }
+          setTimeout(poll, 5)
+        }
+        poll()
+      })
+    }
+    var nextId = 1
+    async function apply(sock, data) {
+      var id = nextId++
+      sock.ws.send(JSON.stringify({action: 'apply', i: id, data: data}))
+      return await waitFor(sock, function (m) {
+        return m.type === 'ack' && m.i === id
+      })
+    }
+    function latestPassword(sock) {
+      var found = null
+      for (var i = 0; i < sock.msgs.length; i++) {
+        var m = sock.msgs[i]
+        if (m.type === 'settings' && m.data && m.data.wifi && m.data.wifi.password) {
+          found = m.data.wifi.password[2]
+        }
+      }
+      return found || {}
+    }
+    async function save(data) {
+      var res = await fetch('/api/settings/save', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(data)
+      })
+      return {status: res.status, text: await res.text()}
+    }
+    function pwBody(opts) {
+      return {wifi: {password: ['password', 'Password', opts]}}
+    }
+    function hasValue(opts) {
+      return Object.prototype.hasOwnProperty.call(opts, 'value')
+    }
+    var sock = await openSock()
+    var initial = latestPassword(sock)
+    var setAck = await apply(sock, pwBody({value: 'secret123'}))
+    var afterSet = latestPassword(sock)
+    var missingAck = await apply(sock, pwBody({}))
+    var emptyAck = await apply(sock, pwBody({value: ''}))
+    var clearAck = await apply(sock, pwBody({value: null}))
+    var afterClear = latestPassword(sock)
+    await apply(sock, pwBody({value: 'another1'}))
+    var rejectNumAck = await apply(sock, pwBody({value: 123}))
+    var rejectArrAck = await apply(sock, pwBody({value: [1]}))
+    var afterReject = latestPassword(sock)
+
+    var saveSet = await save(pwBody({value: 'savepass'}))
+    var afterSaveSet = latestPassword(sock)
+    var saveMissing = await save(pwBody({}))
+    var saveEmpty = await save(pwBody({value: ''}))
+    var afterSaveKeep = latestPassword(sock)
+    var saveClear = await save(pwBody({value: null}))
+    var afterSaveClear = latestPassword(sock)
+    await save(pwBody({value: 'savepass'}))
+    var saveReject = await save(pwBody({value: 123}))
+    var afterSaveReject = latestPassword(sock)
+
+    return {
+      initial: {set: initial.set, hasValue: hasValue(initial)},
+      setAck: setAck.d['wifi.password'],
+      setError: setAck.e['wifi.password'] || null,
+      afterSet: {set: afterSet.set, hasValue: hasValue(afterSet)},
+      missingAck: missingAck.d['wifi.password'],
+      emptyAck: emptyAck.d['wifi.password'],
+      clearAck: clearAck.d['wifi.password'],
+      afterClear: {set: afterClear.set, hasValue: hasValue(afterClear)},
+      rejectNum: {e: rejectNumAck.e['wifi.password'], d: rejectNumAck.d['wifi.password']},
+      rejectArr: {e: rejectArrAck.e['wifi.password'], d: rejectArrAck.d['wifi.password']},
+      afterReject: afterReject.set,
+      saveSetStatus: saveSet.status,
+      afterSaveSet: afterSaveSet.set,
+      saveMissingStatus: saveMissing.status,
+      saveEmptyStatus: saveEmpty.status,
+      afterSaveKeep: afterSaveKeep.set,
+      saveClearStatus: saveClear.status,
+      afterSaveClear: afterSaveClear.set,
+      saveRejectStatus: saveReject.status,
+      afterSaveReject: afterSaveReject.set,
+    }
+  })
+  expect(result).toEqual({
+    initial: {set: false, hasValue: false},
+    setAck: true,
+    setError: null,
+    afterSet: {set: true, hasValue: false},
+    missingAck: true,
+    emptyAck: true,
+    clearAck: false,
+    afterClear: {set: false, hasValue: false},
+    rejectNum: {e: 'rejected', d: true},
+    rejectArr: {e: 'rejected', d: true},
+    afterReject: true,
+    saveSetStatus: 200,
+    afterSaveSet: true,
+    saveMissingStatus: 200,
+    saveEmptyStatus: 200,
+    afterSaveKeep: true,
+    saveClearStatus: 200,
+    afterSaveClear: false,
+    saveRejectStatus: 400,
+    afterSaveReject: true,
+  })
 })
