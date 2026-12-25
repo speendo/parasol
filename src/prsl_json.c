@@ -47,7 +47,12 @@ static cJSON *build_field_array(prsl_field_t *f) {
 
     cJSON *opts = cJSON_CreateObject();
 
-    if (f->value) {
+    if (f->type == PRSL_PASSWORD) {
+        cJSON_AddBoolToObject(opts, "set", prsl_store_password_is_set(f));
+        if (!f->is_status && f->clear_disabled) {
+            cJSON_AddBoolToObject(opts, "clearable", false);
+        }
+    } else if (f->value) {
         cJSON_AddItemToObject(opts, "value", cJSON_Duplicate(f->value, 1));
     } else {
         cJSON_AddNullToObject(opts, "value");

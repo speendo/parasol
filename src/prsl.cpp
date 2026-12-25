@@ -100,6 +100,7 @@ esp_err_t prsl_add_field_opts(prsl_type_t type, const char *group_id, const char
 
     if (opts) {
         f.is_status = opts->is_status;
+        f.clear_disabled = opts->clear_disabled;
         f.on_get    = opts->on_get;
         f.on_set    = opts->on_set;
         f.help      = opts->help ? opts->help : "";

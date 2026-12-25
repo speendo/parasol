@@ -528,6 +528,13 @@ cJSON *prsl_store_get_value(prsl_store_t *store, const char *group_id, const cha
     return v;
 }
 
+bool prsl_store_password_is_set(const prsl_field_t *f) {
+    if (!f || f->type != PRSL_PASSWORD) return false;
+    if (!f->value || !cJSON_IsString(f->value)) return false;
+    const char *s = cJSON_GetStringValue(f->value);
+    return s && s[0] != '\0';
+}
+
 bool prsl_store_is_dirty(prsl_store_t *store) {
     return store ? store->dirty : false;
 }

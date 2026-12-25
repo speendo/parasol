@@ -19,6 +19,7 @@ typedef struct {
     const char *label;         /* points to flash string literal */
     prsl_type_t type;
     bool is_status;
+    bool clear_disabled;
     const char *help;          /* points to flash string literal, or "" */
     const char *attrs;         /* points to flash string literal, or "" */
     prsl_set_cb_t on_set;
@@ -122,6 +123,8 @@ esp_err_t prsl_store_get_number(prsl_store_t *store, const char *group_id,
 esp_err_t prsl_store_get_bool(prsl_store_t *store, const char *group_id,
                               const char *key, bool *out);
 cJSON *prsl_store_get_value(prsl_store_t *store, const char *group_id, const char *key);
+/** @brief True only for a PRSL_PASSWORD field whose stored value is a non-empty string. */
+bool prsl_store_password_is_set(const prsl_field_t *f);
 bool prsl_store_is_dirty(prsl_store_t *store);
 void prsl_store_set_dirty(prsl_store_t *store, bool d);
 void prsl_store_clear_dirty(prsl_store_t *store);

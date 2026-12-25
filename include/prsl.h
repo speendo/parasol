@@ -166,13 +166,16 @@ typedef struct {
 } prsl_file_opts_t;
 
 /** @brief Per-field options. All fields are required; pass NULL to opt out.
- *  @var is_status false by default (via designated initializer). true = read-only status field.
- *  @var on_get    NULL = type-dependent (checkbox→indeterminate, else empty).
- *  @var on_set    NULL = auto-accept any value (returns ESP_OK).
- *  @var help      NULL = no help text rendered.
- *  @var attrs     NULL = no HTML validation attributes. */
+ *  @var is_status      false by default (via designated initializer). true = read-only status field.
+ *  @var clear_disabled Default false shows Clear for editable password fields when set;
+ *                      true hides it. Ignored for non-password and status fields.
+ *  @var on_get         NULL = type-dependent (checkbox→indeterminate, else empty).
+ *  @var on_set         NULL = auto-accept any value (returns ESP_OK).
+ *  @var help           NULL = no help text rendered.
+ *  @var attrs          NULL = no HTML validation attributes. */
 typedef struct {
     bool           is_status;
+    bool           clear_disabled;
     prsl_get_cb_t  on_get;
     prsl_set_cb_t  on_set;
     const char    *help;

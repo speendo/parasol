@@ -804,6 +804,29 @@ void test_deinit_mixed_static_and_owned_options(void) {
     prsl_store_deinit(&s);
 }
 
+void test_password_is_set(void) {
+    prsl_store_add_group(&store, "wifi", "WiFi");
+    prsl_field_t pw = make_field("wifi", "pass", PRSL_PASSWORD, false);
+    prsl_field_t text = make_field("wifi", "ssid", PRSL_TEXT, false);
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &pw));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &text));
+    prsl_field_t *pf = prsl_store_find(&store, "wifi", "pass");
+    prsl_field_t *tf = prsl_store_find(&store, "wifi", "ssid");
+
+    TEST_ASSERT_FALSE(prsl_store_password_is_set(pf));
+    prsl_store_set_json(&store, "wifi", "pass", cJSON_CreateString("secret"));
+    TEST_ASSERT_TRUE(prsl_store_password_is_set(pf));
+    prsl_store_set_json(&store, "wifi", "pass", cJSON_CreateString(""));
+    TEST_ASSERT_FALSE(prsl_store_password_is_set(pf));
+    prsl_store_set_json(&store, "wifi", "pass", cJSON_CreateNull());
+    TEST_ASSERT_FALSE(prsl_store_password_is_set(pf));
+    prsl_store_set_json(&store, "wifi", "pass", cJSON_CreateNumber(7));
+    TEST_ASSERT_FALSE(prsl_store_password_is_set(pf));
+
+    prsl_store_set_json(&store, "wifi", "ssid", cJSON_CreateString("secret"));
+    TEST_ASSERT_FALSE(prsl_store_password_is_set(tf));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_init_deinit);
@@ -866,5 +889,6 @@ int main(void) {
     RUN_TEST(test_set_options_rejects_bad_input_and_unknown_field);
     RUN_TEST(test_set_options_replaces_owned_list_and_deinit_frees);
     RUN_TEST(test_deinit_mixed_static_and_owned_options);
+    RUN_TEST(test_password_is_set);
     return UNITY_END();
 }

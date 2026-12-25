@@ -572,6 +572,92 @@ void test_build_interleaved_fields(void) {
     cJSON_Delete(out);
 }
 
+void test_build_password_hides_value_and_reports_set(void) {
+    add_field("wifi", "pass", PRSL_PASSWORD, false, "secret");
+    cJSON *out = prsl_json_build_settings(&store);
+    cJSON *arr = cJSON_GetObjectItem(cJSON_GetObjectItem(out, "wifi"), "pass");
+    TEST_ASSERT_EQUAL_STRING("password", cJSON_GetStringValue(cJSON_GetArrayItem(arr, 0)));
+    cJSON *opts = cJSON_GetArrayItem(arr, 2);
+    cJSON *set = cJSON_GetObjectItem(opts, "set");
+    TEST_ASSERT_TRUE(cJSON_IsBool(set));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(set));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(opts, "value"));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(opts, "clearable"));
+    cJSON_Delete(out);
+}
+
+void test_build_password_set_false_without_value(void) {
+    add_field("wifi", "empty", PRSL_PASSWORD, false, "");
+    prsl_field_t f = {0};
+    f.group_id = "wifi"; f.key = "nullpw"; f.label = "nullpw";
+    f.type = PRSL_PASSWORD;
+    prsl_store_add_field(&store, &f);
+
+    cJSON *out = prsl_json_build_settings(&store);
+    cJSON *wifi = cJSON_GetObjectItem(out, "wifi");
+    cJSON *empty_opts = cJSON_GetArrayItem(cJSON_GetObjectItem(wifi, "empty"), 2);
+    cJSON *empty_set = cJSON_GetObjectItem(empty_opts, "set");
+    TEST_ASSERT_TRUE(cJSON_IsBool(empty_set));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(empty_set));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(empty_opts, "value"));
+
+    cJSON *null_opts = cJSON_GetArrayItem(cJSON_GetObjectItem(wifi, "nullpw"), 2);
+    cJSON *null_set = cJSON_GetObjectItem(null_opts, "set");
+    TEST_ASSERT_TRUE(cJSON_IsBool(null_set));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(null_set));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(null_opts, "value"));
+    cJSON_Delete(out);
+}
+
+void test_build_password_clearable_flag(void) {
+    prsl_store_add_group(&store, "wifi", NULL);
+
+    prsl_field_t pw = {0};
+    pw.group_id = "wifi"; pw.key = "pass"; pw.label = "pass";
+    pw.type = PRSL_PASSWORD;
+    pw.clear_disabled = true;
+    prsl_field_t spw = {0};
+    spw.group_id = "wifi"; spw.key = "statuspass"; spw.label = "statuspass";
+    spw.type = PRSL_PASSWORD;
+    spw.is_status = true;
+    spw.clear_disabled = true;
+    prsl_field_t txt = {0};
+    txt.group_id = "wifi"; txt.key = "name"; txt.label = "name";
+    txt.type = PRSL_TEXT;
+    txt.clear_disabled = true;
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &pw));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &spw));
+    TEST_ASSERT_EQUAL(ESP_OK, prsl_store_add_field(&store, &txt));
+
+    cJSON *settings = prsl_json_build_settings(&store);
+    cJSON *wifi = cJSON_GetObjectItem(settings, "wifi");
+    cJSON *pw_opts = cJSON_GetArrayItem(cJSON_GetObjectItem(wifi, "pass"), 2);
+    cJSON *clearable = cJSON_GetObjectItem(pw_opts, "clearable");
+    TEST_ASSERT_TRUE(cJSON_IsBool(clearable));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(clearable));
+    cJSON *txt_opts = cJSON_GetArrayItem(cJSON_GetObjectItem(wifi, "name"), 2);
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(txt_opts, "clearable"));
+    cJSON_Delete(settings);
+
+    cJSON *status = prsl_json_build_status(&store);
+    cJSON *spw_opts = cJSON_GetArrayItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(status, "wifi"), "statuspass"), 2);
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(spw_opts, "clearable"));
+    cJSON_Delete(status);
+}
+
+void test_build_status_password_is_write_only(void) {
+    add_field("system", "pass", PRSL_PASSWORD, true, "secret");
+    cJSON *out = prsl_json_build_status(&store);
+    cJSON *arr = cJSON_GetObjectItem(cJSON_GetObjectItem(out, "system"), "pass");
+    cJSON *opts = cJSON_GetArrayItem(arr, 2);
+    cJSON *set = cJSON_GetObjectItem(opts, "set");
+    TEST_ASSERT_TRUE(cJSON_IsBool(set));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(set));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(opts, "value"));
+    cJSON_Delete(out);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_build_settings_output);
@@ -598,5 +684,9 @@ int main(void) {
     RUN_TEST(test_build_settings_payload_not_uploading);
     RUN_TEST(test_build_payload_meta_convention);
     RUN_TEST(test_build_payload_uploading_is_global);
+    RUN_TEST(test_build_password_hides_value_and_reports_set);
+    RUN_TEST(test_build_password_set_false_without_value);
+    RUN_TEST(test_build_password_clearable_flag);
+    RUN_TEST(test_build_status_password_is_write_only);
     return UNITY_END();
 }
