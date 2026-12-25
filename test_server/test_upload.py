@@ -106,7 +106,7 @@ def test_save_reset_reboot_guard_while_uploading():
     client.post("/api/test/uploading", json={"uploading": True})
     assert client.post("/api/settings/save", json={}).status_code == 409
     assert client.get("/api/settings/reset").status_code == 409
-    assert client.post("/api/system/reboot").status_code == 409
+    assert client.post("/api/system/reboot", json={}).status_code == 409
 
 
 def test_save_skips_file_field():

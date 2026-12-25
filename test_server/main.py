@@ -21,6 +21,28 @@ PARASOL_TITLE = "PARASOL"
 PARASOL_LOGO = "/logo.png"
 PARASOL_FAVICON = "/favicon.ico"
 
+
+def _json_content_type(ct):
+    if not ct:
+        return False
+    return ct.split(";", 1)[0].strip().lower() == "application/json"
+
+
+def _origin_matches(origin, host):
+    if not origin:
+        return True
+    if not host:
+        return False
+    origin = origin.lower()
+    host = host.lower()
+    return origin == "http://" + host or origin == "https://" + host
+
+
+def _require_json(request: Request):
+    if not _json_content_type(request.headers.get("content-type")):
+        return PlainTextResponse("Expected application/json", status_code=415)
+    return None
+
 # Schema definition — mirrors the Phase 4 settings format
 # Each top-level key is a group. Each group has field definitions:
 # {field_key: [type, label, opts]}
@@ -305,6 +327,9 @@ async def status_broadcaster():
 @app.post("/api/settings/save")
 async def api_settings_save(request: Request, background_tasks: BackgroundTasks):
     global _dirty
+    bad = _require_json(request)
+    if bad:
+        return bad
     if _uploading:
         return PlainTextResponse("Upload in progress", status_code=409)
     try:
@@ -380,6 +405,9 @@ async def api_settings_save(request: Request, background_tasks: BackgroundTasks)
 
 @app.post("/api/button")
 async def api_button(request: Request):
+    bad = _require_json(request)
+    if bad:
+        return bad
     if demo is None:
         return PlainTextResponse("Not Found", status_code=404)
     try:
@@ -406,6 +434,10 @@ async def api_button(request: Request):
 
 @app.websocket("/api/events")
 async def events_ws(ws: WebSocket):
+    if not _origin_matches(ws.headers.get("origin"), ws.headers.get("host")):
+        await ws.send_denial_response(
+            PlainTextResponse("Forbidden origin", status_code=403))
+        return
     await ws.accept()
     connected.add(ws)
     global _dirty, _drop_next_apply
@@ -531,7 +563,10 @@ async def events_ws(ws: WebSocket):
 
 
 @app.post("/api/system/reboot")
-async def api_system_reboot():
+async def api_system_reboot(request: Request):
+    bad = _require_json(request)
+    if bad:
+        return bad
     if _uploading:
         return PlainTextResponse("Upload in progress", status_code=409)
     if demo:
@@ -617,8 +652,12 @@ async def api_settings_apply(request: Request):
 
 
 @app.api_route("/api/settings/reset", methods=["GET", "POST"])
-async def api_settings_reset():
+async def api_settings_reset(request: Request):
     global _dirty, _drop_next_apply
+    if request.method == "POST":
+        bad = _require_json(request)
+        if bad:
+            return bad
     _apply_log.clear()
     _drop_next_apply = False
     if _uploading:
@@ -724,6 +763,9 @@ def _validate_upload(field_def, name, mime, size):
 
 @app.post("/api/upload/{group}/{key}")
 async def api_upload_preflight(group: str, key: str, request: Request):
+    bad = _require_json(request)
+    if bad:
+        return bad
     field_def = SETTINGS.get(group, {}).get(key)
     if field_def is None or field_def[0] != "file":
         return PlainTextResponse("Unknown field", status_code=404)
