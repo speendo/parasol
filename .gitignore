@@ -11,6 +11,7 @@ _site/
 
 pico CI log.txt
 docs/superpowers/plans/
+docs/audits/2026-12-24-skill-review.md
 
 # isolated git worktrees
 .worktrees/
