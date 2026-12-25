@@ -2,7 +2,7 @@
 #include "ESPAsyncWebServer.h"
 #include "prsl.h"
 
-/* The four examples define app_main under unique names via their .cpp
+/* The five examples define app_main under unique names via their .cpp
  * wrappers. Referencing them here keeps the linker from discarding them. */
 void simple_app_main(void);
 void ota_app_main(void);

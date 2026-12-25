@@ -220,17 +220,9 @@ Measured opportunities for later size passes; not scheduled for 0.12.
 
 Design: `docs/superpowers/specs/2026-11-18-secure-example-followups-design.md`.
 
-- [ ] **HTTP response hardening (L2/L3).** `Cache-Control: no-store` and an
-  anti-framing policy for library-served pages/assets. Affects every user;
-  needs its own byte-budget and behavior spec.
-- [ ] **Automated gate-order test (L6).** Assert the secure example's guard is
-  the first handler and the allowlist stays exact. No public handler-list
-  accessor today; needs test infrastructure.
-- [ ] **Secure example build recipe (L7).** Complete PlatformIO/Arduino
-  instructions in the release-docs pass.
-- [ ] **Proxy Host/Origin documentation (L9).** A TLS-terminating proxy must
-  preserve `Host`, including a non-default public port, for the WS `Origin`
-  check.
+Open items L2/L3 (HTTP response hardening), L6 (automated gate-order test),
+L7 (build recipe), and L9 (proxy `Host`/`Origin` documentation) are tracked in
+the 0.13.1 follow-ups section above.
 
 ## Dropped / YAGNI (do not re-open without new evidence)
 
