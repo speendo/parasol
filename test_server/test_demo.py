@@ -60,6 +60,8 @@ def test_groups_and_counts():
 
 def test_contract_values():
     assert "required" not in SETTINGS["wifi"]["password"][2].get("attrs", {})
+    assert SETTINGS["wifi"]["password"][2]["help"] == \
+        "8–63 characters; stored write-only; type to replace"
     notes = SETTINGS["file"]["notes"][2]
     assert ".txt" in notes["accept"]
     assert notes["max_size"] == 2048
@@ -116,21 +118,125 @@ def seeded():
     return demo, ctx, sent
 
 
-def test_apply_masks_password():
+def test_apply_stores_password():
     demo, ctx, _ = seeded()
     value, msg = demo.apply("wifi.password", "secret123", ctx)
-    assert value == "********"
+    assert value == "secret123"
     assert msg is None
     ctx.applied["wifi.password"] = value
-    value, msg = demo.apply("wifi.password", "********", ctx)
-    assert value == "********"
+    assert demo.password == "secret123"
+
+    # Missing sentinel and empty string keep; short/too-long keep.
+    value, msg = demo.apply("wifi.password", demo_profile._MISSING, ctx)
+    assert value == "secret123"
+    value, msg = demo.apply("wifi.password", "", ctx)
+    assert value == "secret123"
     value, msg = demo.apply("wifi.password", "short", ctx)
-    assert value == "********"
-    assert msg is None
+    assert value == "secret123"
     value, msg = demo.apply("wifi.password", "x" * 64, ctx)
-    assert value == "********"
+    assert value == "secret123"
     assert msg is None
     assert demo.password == "secret123"
+
+    # Explicit None clears.
+    value, msg = demo.apply("wifi.password", None, ctx)
+    assert value == ""
+    assert msg is None
+    assert demo.password == ""
+
+    # Any other JSON type is rejected.
+    with pytest.raises(ValueError):
+        demo.apply("wifi.password", 123, ctx)
+
+
+def test_seed_uses_applied_password():
+    demo = demo_profile.DemoRuntime()
+    ctx, _ = make_ctx()
+    ctx.applied["wifi.password"] = "homenet-pass"
+    demo.seed(ctx.nvs, ctx.applied, ctx.status)
+    assert demo.password == "homenet-pass"
+    assert ctx.applied["wifi.password"] == "homenet-pass"
+    assert ctx.nvs["wifi.password"] == "homenet-pass"
+
+
+def test_save_password_missing_vs_null_and_reject():
+    async def run():
+        demo, ctx, _ = seeded()
+        await demo.save({"wifi": {
+            "password": ["password", "Password", {"value": "secret123"}],
+        }}, ctx)
+        assert demo.password == "secret123"
+        assert ctx.applied["wifi.password"] == "secret123"
+
+        # Missing value key and empty string keep the stored secret.
+        await demo.save({"wifi": {
+            "password": ["password", "Password", {}],
+        }}, ctx)
+        assert demo.password == "secret123"
+        assert ctx.applied["wifi.password"] == "secret123"
+        await demo.save({"wifi": {
+            "password": ["password", "Password", {"value": ""}],
+        }}, ctx)
+        assert ctx.applied["wifi.password"] == "secret123"
+
+        # Explicit None clears.
+        await demo.save({"wifi": {
+            "password": ["password", "Password", {"value": None}],
+        }}, ctx)
+        assert demo.password == ""
+        assert ctx.applied["wifi.password"] == ""
+
+        # Invalid type rejects and aborts before later fields.
+        with pytest.raises(ValueError):
+            await demo.save({"wifi": {
+                "password": ["password", "Password", {"value": [1]}],
+            }, "owner": {
+                "email": ["email", "Email", {"value": "later@example.com"}],
+            }}, ctx)
+        assert ctx.applied["owner.email"] == ""
+        assert demo.password == ""
+
+    asyncio.run(run())
+
+
+def test_demo_server_password_wire_and_clear():
+    env = dict(os.environ, PARASOL_DEMO="1")
+    code = """
+from fastapi.testclient import TestClient
+from test_server.main import app
+with TestClient(app) as c:
+    d = c.get('/api/settings').json()['wifi']['password'][2]
+    assert d['set'] is False and 'value' not in d, d
+    assert d['help'] == '8–63 characters; stored write-only; type to replace', d
+    with c.websocket_connect('/api/events') as ws:
+        assert ws.receive_json()['type'] == 'status'
+        init = ws.receive_json()
+        assert init['data']['wifi']['password'][2]['set'] is False
+        ws.send_json({'action': 'apply', 'i': 1, 'data': {
+            'wifi': {'password': ['password', 'Password', {'value': 'secret123'}]}
+        }})
+        ack = ws.receive_json()
+        assert ack['d']['wifi.password'] is True, ack
+        pushed = ws.receive_json()
+        pw = pushed['data']['wifi']['password'][2]
+        assert pw['set'] is True and 'value' not in pw, pw
+        assert 'secret123' not in str(pushed)
+        # Missing value keeps.
+        ws.send_json({'action': 'apply', 'i': 2, 'data': {
+            'wifi': {'password': ['password', 'Password', {}]}
+        }})
+        ack = ws.receive_json()
+        assert ack['d']['wifi.password'] is True, ack
+        # Explicit null clears.
+        ws.send_json({'action': 'apply', 'i': 3, 'data': {
+            'wifi': {'password': ['password', 'Password', {'value': None}]}
+        }})
+        ack = ws.receive_json()
+        assert ack['d']['wifi.password'] is False, ack
+        pushed = ws.receive_json()
+        assert pushed['data']['wifi']['password'][2]['set'] is False
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
 
 
 def test_status_rssi_drifts():

@@ -28,9 +28,25 @@ SCAN_NAMES = [
 ]
 FAIL_NAMES = {"neighbours wi-fi"}
 
-MASK = "********"
+_MISSING = object()
 PASS_MIN = 8
 PASS_MAX = 63
+
+
+def parse_password_opts(opts):
+    """Interpret password field opts using key presence, never .get()."""
+    if not isinstance(opts, dict) or "value" not in opts:
+        return "keep", _MISSING
+    value = opts["value"]
+    if value is None:
+        return "clear", None
+    if isinstance(value, str):
+        if value == "":
+            return "keep", _MISSING
+        return "set", value
+    return "reject", None
+
+
 COUNTDOWN_STEP = 1.0
 JOIN_DELAY = 1.5
 SCAN_DELAY = 0.5
@@ -81,6 +97,10 @@ class DemoRuntime:
                     continue
                 store_key = group_id + "." + key
                 value = field_def[2].get("value", "")
+                if field_def[0] == "password":
+                    existing = applied.get(store_key)
+                    if isinstance(existing, str) and existing != "":
+                        value = existing
                 applied[store_key] = value
                 nvs[store_key] = value
         for group_id, fields in STATUS.items():
@@ -91,7 +111,8 @@ class DemoRuntime:
                 value = field_def[2].get("value")
                 if value is not None:
                     status[store_key] = value
-        self.password = "homenet-pass" if applied.get("wifi.password") == MASK else ""
+        secret = applied.get("wifi.password", "")
+        self.password = secret if isinstance(secret, str) and secret != "" else ""
         self.wifi = STATUS["device"]["wifi"][2].get("value", "Idle")
         self.home_ip = STATUS["device"]["home_ip"][2].get("value", "—")
         self.rssi = STATUS["device"]["rssi"][2].get("value", 0)
@@ -111,13 +132,20 @@ class DemoRuntime:
 
     def apply(self, key, value, ctx):
         if key == "wifi.password":
-            current = ctx.applied.get(key, MASK)
-            if not isinstance(value, str) or value == "" or (value and set(value) == {"*"}):
+            current = ctx.applied.get(key, "")
+            if not isinstance(current, str) or current == "":
+                current = self.password
+            if value is _MISSING or value == "":
                 return current, None
+            if value is None:
+                self.password = ""
+                return "", None
+            if not isinstance(value, str):
+                raise ValueError("Invalid password")
             if len(value) < PASS_MIN or len(value) > PASS_MAX:
                 return current, None
             self.password = value
-            return MASK, None
+            return value, None
         if key in ("led.mono_pin", "led.rgb_pin"):
             output = ctx.applied.get("led.output", "mono")
             inactive = ((key == "led.rgb_pin" and output == "mono") or
@@ -143,7 +171,16 @@ class DemoRuntime:
                 if not isinstance(field_arr, list) or len(field_arr) < 3:
                     continue
                 store_key = group_id + "." + key
-                value, msg = self.apply(store_key, field_arr[2].get("value"), ctx)
+                opts = field_arr[2]
+                if schema[key][0] == "password":
+                    intent, value = parse_password_opts(opts)
+                    if intent == "reject":
+                        raise ValueError("Invalid password")
+                elif isinstance(opts, dict):
+                    value = opts.get("value")
+                else:
+                    value = None
+                value, msg = self.apply(store_key, value, ctx)
                 ctx.applied[store_key] = value
                 if msg:
                     await ctx.message("info", msg)
@@ -175,6 +212,8 @@ class DemoRuntime:
 
         self.saved = dict(ctx.applied)
         self.saved_password = self.password
+        ctx.nvs.clear()
+        ctx.nvs.update(self.saved)
         if self.wifi != "Joining":
             self.saved_wifi = (self.wifi, self.home_ip, self.rssi)
 

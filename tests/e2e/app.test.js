@@ -642,6 +642,24 @@ test.describe('form validation UI', () => {
     await expect(input).toHaveAttribute('aria-invalid', 'true')
   })
 
+  test('Clear removes a stored password and leaves the field empty', async ({ page, request }) => {
+    var input = page.locator('[name="wifi.password"]')
+    await page.fill('[name="wifi.password"]', 'secret123')
+    await input.blur()
+    await expect(input).toHaveValue('••••••••')
+    var clear = page.locator('[id="wifi.password-clear"]')
+    await expect(clear).toBeVisible()
+    await clear.click()
+    await expect(input).toHaveValue('')
+    await expect(clear).toHaveCount(0)
+    await expect.poll(async () => {
+      const res = await request.get('/api/settings')
+      const pw = (await res.json()).wifi.password[2]
+      return { set: pw.set, hasValue: Object.prototype.hasOwnProperty.call(pw, 'value') }
+    }).toEqual({ set: false, hasValue: false })
+    await expect(page.locator('#status-row')).not.toHaveAttribute('data-level', 'error')
+  })
+
   test('accordion with invalid field opens on load and blocks close', async ({ page }) => {
     await expect(page.locator('details#wifi')).toHaveAttribute('open', '')
     await expect(page.locator('details#wifi summary')).toHaveCSS('pointer-events', 'none')

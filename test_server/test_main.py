@@ -163,4 +163,155 @@ def test_set_dirty_endpoint():
     assert data["_meta"]["dirty"] is False
 
 
+def test_password_wire_is_write_only_with_boolean_set():
+    data = client.get("/api/settings").json()
+    pw = data["wifi"]["password"][2]
+    assert "value" not in pw
+    assert pw["set"] is False
+    assert pw["attrs"] == {
+        "maxlength": 64, "placeholder": "Enter password", "required": True}
+    assert pw["help"] == "Wi-Fi password — required, up to 64 characters"
+
+    with client.websocket_connect("/api/events") as ws:
+        ws.receive_json()  # status push
+        initial = ws.receive_json()
+        assert initial["data"]["wifi"]["password"][2] == pw
+
+        ws.send_json({"action": "apply", "i": 1, "data": {
+            "wifi": {"password": ["password", "Password", {"value": "secret123"}]}}})
+        ack = ws.receive_json()
+        assert ack["type"] == "ack" and ack["i"] == 1
+        assert ack["d"]["wifi.password"] is True
+        assert ack["e"] == {}
+        pushed = ws.receive_json()
+        pw2 = pushed["data"]["wifi"]["password"][2]
+        assert "value" not in pw2 and pw2["set"] is True
+        assert "secret123" not in str(ack)
+        assert "secret123" not in str(pushed)
+
+        ws.send_json({"action": "sync", "i": 2})
+        sync = ws.receive_json()
+        assert sync["type"] == "settings" and sync["i"] == 2
+        pw3 = sync["data"]["wifi"]["password"][2]
+        assert "value" not in pw3 and pw3["set"] is True
+        assert "secret123" not in str(sync)
+
+        # Missing value key and empty string both keep the stored secret.
+        ws.send_json({"action": "apply", "i": 3, "data": {
+            "wifi": {"password": ["password", "Password", {"attrs": {"maxlength": 64}}]}}})
+        ack = ws.receive_json()
+        assert ack["d"]["wifi.password"] is True
+        assert "secret123" not in str(ack)
+        ws.send_json({"action": "apply", "i": 4, "data": {
+            "wifi": {"password": ["password", "Password", {"value": ""}]}}})
+        ack = ws.receive_json()
+        assert ack["d"]["wifi.password"] is True
+        # No broadcast follows a keep, so the next frame is this sync reply.
+        ws.send_json({"action": "sync", "i": 5})
+        nxt = ws.receive_json()
+        assert nxt["type"] == "settings" and nxt["i"] == 5
+        assert nxt["data"]["wifi"]["password"][2]["set"] is True
+
+        # Explicit null clears.
+        ws.send_json({"action": "apply", "i": 6, "data": {
+            "wifi": {"password": ["password", "Password", {"value": None}]}}})
+        ack = ws.receive_json()
+        assert ack["d"]["wifi.password"] is False
+        pushed = ws.receive_json()
+        pw4 = pushed["data"]["wifi"]["password"][2]
+        assert "value" not in pw4 and pw4["set"] is False
+        assert "secret123" not in str(pushed)
+
+        # Missing value key after clear stays unset.
+        ws.send_json({"action": "apply", "i": 7, "data": {
+            "wifi": {"password": ["password", "Password", {}]}}})
+        ack = ws.receive_json()
+        assert ack["d"]["wifi.password"] is False
+
+
+@pytest.mark.parametrize("bad", [123, True, [1], {"x": 1}])
+def test_password_invalid_type_rejects_and_aborts(bad):
+    r = client.post("/api/settings/save", json={
+        "wifi": {"password": ["password", "Password", {"value": "secret123"}]}})
+    assert r.status_code == 200
+    with client.websocket_connect("/api/events") as ws:
+        ws.receive_json()  # status push
+        ws.receive_json()  # settings push
+        ws.send_json({"action": "apply", "i": 1, "data": {"wifi": {
+            "password": ["password", "Password", {"value": bad}],
+            "ssid": ["text", "SSID", {"value": "ShouldNotApply"}],
+        }}})
+        ack = ws.receive_json()
+        assert ack["e"]["wifi.password"] == "rejected"
+        assert ack["d"]["wifi.password"] is True
+        data = client.get("/api/settings").json()
+        assert data["wifi"]["ssid"][2]["value"] == "MyNetwork"
+        assert data["wifi"]["password"][2]["set"] is True
+        assert "value" not in data["wifi"]["password"][2]
+
+
+def test_password_save_rules_and_invalid_type_rejects():
+    r = client.post("/api/settings/save", json={
+        "wifi": {"password": ["password", "Password", {"value": "secret123"}]}})
+    assert r.status_code == 200
+    data = client.get("/api/settings").json()
+    pw = data["wifi"]["password"][2]
+    assert pw["set"] is True and "value" not in pw
+    assert "secret123" not in str(data)
+
+    # Missing value key and empty string keep; explicit null clears.
+    r = client.post("/api/settings/save", json={
+        "wifi": {"password": ["password", "Password", {"attrs": {}}]}})
+    assert r.status_code == 200
+    assert client.get("/api/settings").json()["wifi"]["password"][2]["set"] is True
+    r = client.post("/api/settings/save", json={
+        "wifi": {"password": ["password", "Password", {"value": ""}]}})
+    assert r.status_code == 200
+    assert client.get("/api/settings").json()["wifi"]["password"][2]["set"] is True
+    r = client.post("/api/settings/save", json={
+        "wifi": {"password": ["password", "Password", {"value": None}]}})
+    assert r.status_code == 200
+    assert client.get("/api/settings").json()["wifi"]["password"][2]["set"] is False
+
+    # Set again, then an invalid type returns 400 and applies no later field.
+    r = client.post("/api/settings/save", json={
+        "wifi": {"password": ["password", "Password", {"value": "secret123"}]}})
+    assert r.status_code == 200
+    r = client.post("/api/settings/save", json={"wifi": {
+        "password": ["password", "Password", {"value": [1]}],
+        "ssid": ["text", "SSID", {"value": "LaterNet"}],
+    }})
+    assert r.status_code == 400
+    data = client.get("/api/settings").json()
+    assert data["wifi"]["ssid"][2]["value"] == "MyNetwork"
+    assert data["wifi"]["password"][2]["set"] is True
+
+
+def test_http_apply_password_rules():
+    r = client.post("/api/settings/apply", json={
+        "wifi": {"password": ["password", "Password", {"value": "secret123"}]}})
+    assert r.status_code == 200
+    pw = client.get("/api/settings").json()["wifi"]["password"][2]
+    assert pw["set"] is True and "value" not in pw
+
+    r = client.post("/api/settings/apply", json={
+        "wifi": {"password": ["password", "Password", {"attrs": {}}]}})
+    assert r.status_code == 200
+    assert client.get("/api/settings").json()["wifi"]["password"][2]["set"] is True
+
+    r = client.post("/api/settings/apply", json={
+        "wifi": {"password": ["password", "Password", {"value": None}]}})
+    assert r.status_code == 200
+    assert client.get("/api/settings").json()["wifi"]["password"][2]["set"] is False
+
+    r = client.post("/api/settings/apply", json={"wifi": {
+        "password": ["password", "Password", {"value": 123}],
+        "ssid": ["text", "SSID", {"value": "ShouldNotApply"}],
+    }})
+    assert r.status_code == 400
+    data = client.get("/api/settings").json()
+    assert data["wifi"]["ssid"][2]["value"] == "MyNetwork"
+    assert data["wifi"]["password"][2]["set"] is False
+
+
 

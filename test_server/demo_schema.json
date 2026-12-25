@@ -4,7 +4,7 @@
       "label": "Wi-Fi",
       "ssid": ["text", "SSID", {"value": "", "options": [], "attrs": {"maxlength": 32, "placeholder": "MyNetwork"}, "help": "Network name (1–32 characters)"}],
       "scan": ["button", "Scan", {"enabled": true, "variant": "secondary", "help": "Find nearby 2.4 GHz networks"}],
-      "password": ["password", "Password", {"value": "", "attrs": {"maxlength": 64}, "help": "8–63 characters; sent once on blur, masked after; Save persists"}],
+      "password": ["password", "Password", {"value": "", "attrs": {"maxlength": 64}, "help": "8–63 characters; stored write-only; type to replace"}],
       "join": ["button", "Join", {"enabled": true, "help": "Connect using the SSID and password above"}],
       "auto_join": ["checkbox", "Auto-join on boot", {"value": true, "help": "Join the saved network at boot"}]
     },

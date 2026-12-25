@@ -205,7 +205,7 @@ test('Save does not join; Join uses unsaved credentials and keeps Save dirty', a
   await ssid.blur()
   await password.fill('homepass')
   await password.blur()
-  await expect(password).toHaveValue('********')
+  await expect(password).toHaveValue('••••••••')
   await save.click()
   await expect(save).toBeHidden()
   await expect(page.locator('[name="st-device.wifi"]')).toHaveValue('Idle')
@@ -231,6 +231,33 @@ test('Save does not join; Join uses unsaved credentials and keeps Save dirty', a
     'Changes discarded — Reset is not a factory reset')
   await expect(ssid).toHaveValue('HomeNet')
   await expect(save).toBeHidden()
+})
+
+test('Clear removes the stored password and leaves the server unset', async ({ page, request }) => {
+  await page.goto('/#wifi')
+  const ssid = page.locator('[name="wifi.ssid"]')
+  const password = page.locator('[name="wifi.password"]')
+  await ssid.fill('HomeNet')
+  await ssid.blur()
+  await password.fill('homepass')
+  await password.blur()
+  await expect(password).toHaveValue('••••••••')
+  const clear = page.locator('[id="wifi.password-clear"]')
+  await expect(clear).toBeVisible()
+  await clear.click()
+  await expect(password).toHaveValue('')
+  await expect(clear).toHaveCount(0)
+  await expect.poll(async () => {
+    const res = await request.get('/api/settings')
+    const pw = (await res.json()).wifi.password[2]
+    return { set: pw.set, hasValue: Object.prototype.hasOwnProperty.call(pw, 'value') }
+  }).toEqual({ set: false, hasValue: false })
+  await expect(page.locator('#server-dialog')).toBeHidden()
+  await expect(page.locator('#status-row')).not.toHaveAttribute('data-level', 'error')
+  await page.locator('#btn-save-apply').click()
+  await expect(page.locator('#btn-save-apply')).toBeHidden()
+  await expect(password).toHaveValue('')
+  await expect(page.locator('#status-row')).not.toHaveAttribute('data-level', 'error')
 })
 
 test('Reset cancels a Join and restores buttons and options', async ({ page }) => {

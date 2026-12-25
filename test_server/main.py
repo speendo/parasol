@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import BackgroundTasks, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from scripts.generate_assets import render_color_css
+from .demo_profile import parse_password_opts
 
 app = FastAPI()
 
@@ -171,7 +172,11 @@ def build_settings():
             ftype, flabel, fopts = field_def
             opts = dict(fopts)
             store_key = group_id + "." + key
-            if ftype != "button" and store_key in applied_store:
+            if ftype == "password":
+                val = applied_store.get(store_key, fopts.get("value", ""))
+                opts.pop("value", None)
+                opts["set"] = isinstance(val, str) and val != ""
+            elif ftype != "button" and store_key in applied_store:
                 opts["value"] = applied_store[store_key]
             group[key] = [ftype, flabel, opts]
         if demo and "label" in fields:
@@ -199,14 +204,18 @@ def build_status():
                 continue
             ftype, flabel, fopts = field_def
             opts = dict(fopts)
-            if key == "uptime":
+            store_key = group_id + "." + key
+            if ftype == "password":
+                val = status_store.get(store_key, fopts.get("value", ""))
+                opts.pop("value", None)
+                opts["set"] = isinstance(val, str) and val != ""
+            elif key == "uptime":
                 opts["value"] = uptime_str
             elif key == "signal":
                 opts["value"] = str(50 + int(elapsed * 5) % 50)
             elif key == "temperature":
                 opts["value"] = str(round(23.5 + (int(elapsed) % 10) * 0.1, 1))
             else:
-                store_key = group_id + "." + key
                 opts["value"] = status_store.get(store_key, opts.get("value", ""))
             group[key] = [ftype, flabel, opts]
         if demo and "label" in fields:
@@ -305,7 +314,10 @@ async def api_settings_save(request: Request, background_tasks: BackgroundTasks)
     if not isinstance(data, dict):
         return PlainTextResponse("Body must be a JSON object", status_code=400)
     if demo:
-        _dirty = await demo.save(data, demo_ctx())
+        try:
+            _dirty = await demo.save(data, demo_ctx())
+        except ValueError:
+            return PlainTextResponse("Invalid password", status_code=400)
         background_tasks.add_task(broadcast_settings)
         return {}
     for group_id, fields in data.items():
@@ -321,10 +333,28 @@ async def api_settings_save(request: Request, background_tasks: BackgroundTasks)
             if s_entry is not None and s_entry[0] in ("file", "button"):
                 continue  # PRSL_FILE labels and buttons do not take values
             opts = field_def[2]
-            if "value" in opts:
+            if s_entry is not None and s_entry[0] == "password":
+                intent, value = parse_password_opts(opts)
+                if intent == "reject":
+                    return PlainTextResponse("Invalid password", status_code=400)
+                if intent == "keep":
+                    continue
+                store_key = group_id + "." + key
+                stored = "" if value is None else value
+                nvs_store[store_key] = stored
+                applied_store[store_key] = stored
+            elif isinstance(opts, dict) and "value" in opts:
                 store_key = group_id + "." + key
                 nvs_store[store_key] = opts["value"]
                 applied_store[store_key] = opts["value"]
+    # Passwords are omitted from Save bodies; persist the already-applied secret.
+    for group_id, schema in SETTINGS.items():
+        for key, entry in schema.items():
+            if not isinstance(entry, list) or len(entry) < 3 or entry[0] != "password":
+                continue
+            store_key = group_id + "." + key
+            if store_key in applied_store:
+                nvs_store[store_key] = applied_store[store_key]
     # Promote deferred uploads to their committed path before clearing dirty.
     for store_key, tmp in list(_pending.items()):
         final = FINAL_PATHS[store_key]
@@ -411,14 +441,28 @@ async def events_ws(ws: WebSocket):
                         if schema_entry is None or not isinstance(field_arr, list) or len(field_arr) < 3:
                             continue
                         store_key = group_key + "." + field_key
-                        value = field_arr[2].get("value")
                         if schema_entry[0] in ("file", "button"):
                             continue  # file labels and buttons take no values
+                        is_pw = schema_entry[0] == "password"
+                        if is_pw:
+                            intent, value = parse_password_opts(field_arr[2])
+                            if intent == "reject":
+                                ack_e[store_key] = "rejected"
+                                rejected = True
+                                break
+                            if intent == "keep":
+                                continue
+                        else:
+                            value = field_arr[2].get("value")
                         if demo:
                             value, msg = demo.apply(store_key, value, ctx)
                             if msg:
                                 messages.append(msg)
                             applied_store[store_key] = value
+                            _apply_log.append(store_key)
+                            applied += 1
+                        elif is_pw:
+                            applied_store[store_key] = "" if value is None else value
                             _apply_log.append(store_key)
                             applied += 1
                         elif store_key == "gpio.reject":
@@ -455,7 +499,13 @@ async def events_ws(ws: WebSocket):
                         if not isinstance(schema_entry, list) or len(schema_entry) < 3:
                             continue
                         store_key = group_key + "." + field_key
-                        ack_d[store_key] = applied_store.get(store_key, schema_entry[2].get("value"))
+                        if schema_entry[0] == "password":
+                            val = applied_store.get(
+                                store_key, schema_entry[2].get("value", ""))
+                            ack_d[store_key] = isinstance(val, str) and val != ""
+                        else:
+                            ack_d[store_key] = applied_store.get(
+                                store_key, schema_entry[2].get("value"))
                 await ws.send_json({"type": "ack", "i": i, "d": ack_d, "e": ack_e})
                 if demo:
                     for m in messages:
@@ -552,7 +602,15 @@ async def api_settings_apply(request: Request):
             if s_entry is not None and s_entry[0] in ("file", "button"):
                 continue  # PRSL_FILE labels and buttons do not take values
             store_key = group_key + "." + field_key
-            applied_store[store_key] = field_arr[2].get("value", "")
+            if s_entry is not None and s_entry[0] == "password":
+                intent, value = parse_password_opts(field_arr[2])
+                if intent == "reject":
+                    return PlainTextResponse("Invalid password", status_code=400)
+                if intent == "keep":
+                    continue
+                applied_store[store_key] = "" if value is None else value
+            else:
+                applied_store[store_key] = field_arr[2].get("value", "")
     global _dirty
     _dirty = True
     return {}
