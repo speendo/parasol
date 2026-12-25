@@ -90,7 +90,7 @@ var parasol = (function () {
       if (!grp.fields) continue;
       for (var fi = 0; fi < grp.fields.length; fi++) {
         var field = grp.fields[fi];
-        if (field.type === 'file') continue;
+        if (field.type === 'file' || field.type === 'password') continue;
         var val = readFormValue([grp.id, field.key]);
         data[grp.id + '.' + field.key] = val === undefined
           ? (field.type === 'radio' ? null : '')
@@ -134,7 +134,12 @@ var parasol = (function () {
         var el = configForm.querySelector('[name="' + pfx + grp.id + '.' + field.key + '"]');
         if (!el) continue;
         var fopts = field.opts || {};
-        if (field.type === 'checkbox') {
+        if (field.type === 'password') {
+          if (!field.opts) field.opts = fopts;
+          field.opts.set = field.opts.set === true;
+          field.opts.value = passwordWireValue(field, field.opts);
+          el.value = field.opts.value;
+        } else if (field.type === 'checkbox') {
           if (fopts.value === null) {
             el.checked = false;
             el.indeterminate = true;
@@ -179,7 +184,7 @@ var parasol = (function () {
    */
   function updateUI() {
     var locked = isLocked();
-    var formOk = formInteracted ? configForm.checkValidity() : true;
+    var formOk = formInteracted ? formValid() : true;
     var alwaysShow = document.querySelector('meta[name="parasol-always-show-save"]');
     alwaysShow = alwaysShow && alwaysShow.content === '1';
     var showBtn = !locked && (dirty || alwaysShow) && formOk;
@@ -222,6 +227,64 @@ var parasol = (function () {
       return null;
     }
     return null;
+  }
+
+  /** Compute the display bullet mask for a password field. */
+  function passwordMask(field) {
+    var a = field && field.opts && field.opts.attrs;
+    var n = a ? parseInt(a.minlength, 10) : NaN;
+    if (!isFinite(n) || n <= 0) n = 8;
+    if (n > 256) n = 256;
+    return '\u2022'.repeat(n);
+  }
+
+  /** Derive the display value for a password field from its set state. */
+  function passwordWireValue(field, opts) {
+    return opts && opts.set === true ? passwordMask(field) : '';
+  }
+
+  /** Map a boolean password ack state to its display value; pass others through. */
+  function passwordDecidedValue(field, decided) {
+    return typeof decided === 'boolean' ? passwordWireValue(field, { set: decided }) : decided;
+  }
+
+  /** Apply write-only password opts (drop any wire value) to a field. */
+  function updatePasswordField(field, wireOpts) {
+    var opts = field.opts || (field.opts = {});
+    opts.set = !!(wireOpts && wireOpts.set === true);
+    if (wireOpts && Object.prototype.hasOwnProperty.call(wireOpts, 'clearable'))
+      opts.clearable = wireOpts.clearable;
+    opts.value = passwordWireValue(field, opts);
+  }
+
+  /** Find the field definition for a form element name. */
+  function fieldForElement(el) {
+    if (!el || !el.name) return null;
+    var name = el.name;
+    if (name.indexOf('st-') === 0) {
+      var sp = name.slice(3).split('.');
+      return findStatusField(sp[0], sp[1]);
+    }
+    var p = name.split('.');
+    return findField(p[0], p[1]);
+  }
+
+  /** True when a control is valid, ignoring HTML constraints on an untouched password sentinel. */
+  function fieldValid(el, field) {
+    if (!field) field = fieldForElement(el);
+    if (field && field.type === 'password' && field.opts && field.opts.set === true &&
+        el.value === passwordMask(field)) return true;
+    return el.checkValidity();
+  }
+
+  /** True when every named form control passes fieldValid. */
+  function formValid() {
+    var els = configForm.querySelectorAll('input, select, textarea');
+    for (var i = 0; i < els.length; i++) {
+      if (!els[i].name) continue;
+      if (!fieldValid(els[i], fieldForElement(els[i]))) return false;
+    }
+    return true;
   }
 
   /**
@@ -698,7 +761,8 @@ var parasol = (function () {
       var fieldKey = name.slice(dot + 1);
       if (!data[grpId]) data[grpId] = {};
       var field = findField(grpId, fieldKey);
-      if (field && field.type !== 'file') data[grpId][fieldKey] = [field.type, field.label, { value: changes[name] }];
+      if (field && field.type !== 'file' && field.type !== 'password')
+        data[grpId][fieldKey] = [field.type, field.label, { value: changes[name] }];
     }
     return data;
   }
@@ -810,6 +874,12 @@ var parasol = (function () {
         buttons.push(button);
       } else {
         var field = {key: key, type: arr[0], label: arr[1], opts: arr[2]};
+        if (field.type === 'password') {
+          field.opts = field.opts || {};
+          delete field.opts.value;
+          field.opts.set = field.opts.set === true;
+          field.opts.value = passwordWireValue(field, field.opts);
+        }
         controls.push(field);
         fields.push(field);
       }
@@ -891,7 +961,9 @@ var parasol = (function () {
           for (var fk in data[cid]) {
             for (var fi = 0; fi < grp.fields.length; fi++) {
               if (grp.fields[fi].key === fk) {
-                grp.fields[fi].opts.value = data[cid][fk][2].value;
+                var sfield = grp.fields[fi];
+                if (sfield.type === 'password') updatePasswordField(sfield, data[cid][fk][2]);
+                else sfield.opts.value = data[cid][fk][2].value;
               }
             }
           }
@@ -966,6 +1038,11 @@ var parasol = (function () {
         for (var fi = 0; fi < grp.fields.length; fi++) {
           var field = grp.fields[fi];
           var key = grp.id + '.' + field.key;
+          if (field.type === 'password') {
+            lastSent[key] = field.opts.value;
+            populateFromGroups([{ id: grp.id, fields: [field] }]);
+            continue;
+          }
           var fv = readFormValue([grp.id, field.key]);
           if (fv !== undefined && String(fv) !== String(field.opts.value)) {
             sendToServer(key, fv);
@@ -993,7 +1070,12 @@ var parasol = (function () {
       if (inFlight[rk]) continue;
       var rp = rk.split('.');
       var rv = resolveNested(data, rp);
-      if (rv !== undefined && rv instanceof Array && rv.length >= 3) rv = rv[2] && rv[2].value;
+      if (rv !== undefined && rv instanceof Array && rv.length >= 3) {
+        var rf = findField(rp[0], rp[1]);
+        rv = rf && rf.type === 'password'
+          ? passwordWireValue(rf, rv[2])
+          : (rv[2] && rv[2].value);
+      }
       /* Only a sync reply may drop an omitted key; ordinary pushes keep recovery armed. */
       if (rv === undefined) { if (isReply) delete recovering[rk]; continue; }
       resolveRecovering(rk, rv);
@@ -1033,7 +1115,9 @@ var parasol = (function () {
         var fkey = grp.id + '.' + field.key;
         if (inFlight[fkey]) continue;     // value predates the pending batch
         if (recovering[fkey]) continue;   // resolved by the loop above
-        var newAV = sField[2].value;
+        var newAV = field.type === 'password'
+          ? passwordWireValue(field, sField[2])
+          : sField[2].value;
         var oldAV = field.opts.value;
         if (String(newAV) === String(oldAV)) continue;
         var fv = readFormValue([grp.id, field.key]);
@@ -1074,15 +1158,21 @@ var parasol = (function () {
       if (!field) continue;
       var sGroup = data[parts[0]];
       var sField = sGroup && sGroup[parts[1]];
-      var serverVal = sField instanceof Array && sField.length >= 3 && sField[2]
-        ? sField[2].value : prevRows[key].server;
+      var serverVal;
+      if (sField instanceof Array && sField.length >= 3 && sField[2]) {
+        serverVal = field.type === 'password'
+          ? passwordWireValue(field, sField[2])
+          : sField[2].value;
+      } else {
+        serverVal = prevRows[key].server;
+      }
       if (serverVal === undefined) continue;
       var local = readFormValue(parts);
       if (local === undefined) continue;
       if (String(local) === String(serverVal)) {
         field.opts.value = serverVal;
         lastSent[key] = serverVal;
-        if (baseline) baseline[key] = serverVal;
+        if (baseline && field.type !== 'password') baseline[key] = serverVal;
       } else {
         nextRows.push({ key: key, label: field.label, local: local, server: serverVal });
       }
@@ -1116,7 +1206,8 @@ var parasol = (function () {
         var sField = sGroup[field.key];
         if (!sField) continue;
         if (inFlight[grp.id + '.' + field.key]) continue;
-        field.opts.value = sField[2].value;
+        if (field.type === 'password') updatePasswordField(field, sField[2]);
+        else field.opts.value = sField[2].value;
       }
     }
   }
@@ -1202,6 +1293,13 @@ var parasol = (function () {
     var p = key.split('.');
     var f = findField(p[0], p[1]);
     if (!f) return;
+    if (!f.opts) f.opts = {};
+    if (f.type === 'password') {
+      if (typeof decided === 'boolean') f.opts.set = decided;
+      f.opts.value = passwordDecidedValue(f, decided);
+      populateFromGroups([{ id: p[0], fields: [f] }]);
+      return;
+    }
     f.opts.value = decided;
     var fv = readFormValue(p);
     if (String(fv) !== String(sent)) return;
@@ -1212,7 +1310,11 @@ var parasol = (function () {
   function flushQueued() {
     for (var key in inFlight) {
       if (inFlight[key]) continue;
-      var fv = readFormValue(key.split('.'));
+      var p = key.split('.');
+      var field = findField(p[0], p[1]);
+      var fv = readFormValue(p);
+      if (field && field.type === 'password' && field.opts && field.opts.set === true &&
+          fv === passwordMask(field)) continue;
       if (fv !== undefined && String(fv) !== String(lastSent[key])) {
         sendToServer(key, fv);
       }
@@ -1280,10 +1382,37 @@ var parasol = (function () {
   function resolveRecovering(key, av) {
     var r = recovering[key];
     if (!r) return;
-    var f = findField.apply(null, key.split('.'));
+    var p = key.split('.');
+    var f = findField(p[0], p[1]);
+    if (f && f.type === 'password') {
+      if (!f.opts) f.opts = {};
+      f.opts.set = av === passwordMask(f);
+      f.opts.value = passwordWireValue(f, f.opts);
+      lastSent[key] = f.opts.value;
+      var cur = readFormValue(p);
+      var same = r.sent === null ? cur === '' : String(cur) === String(r.sent);
+      if (!same) {
+        var untouched = f.opts.set === true && cur === passwordMask(f);
+        delete recovering[key];
+        if (cur !== undefined && !untouched && String(cur) !== String(f.opts.value))
+          sendToServer(key, cur);
+        return;
+      }
+      var sentSet = r.sent === null ? false : (r.sent ? true : null);
+      if (sentSet === f.opts.set ||
+          (sentSet === null && String(av) === String(r.sent))) {
+        delete recovering[key];
+        populateFromGroups([{ id: p[0], fields: [f] }]);
+        return;
+      }
+      delete recovering[key];
+      if (!r.retried) sendToServer(key, r.sent, true);
+      else writeBack(key, r.sent, f.opts.value);
+      return;
+    }
     if (f) f.opts.value = av;
     lastSent[key] = av;
-    var cur = readFormValue(key.split('.'));
+    var cur = readFormValue(p);
     if (String(cur) !== String(r.sent)) {
       delete recovering[key];
       if (cur !== undefined && String(cur) !== String(av)) sendToServer(key, cur);
@@ -1312,6 +1441,9 @@ var parasol = (function () {
       inFlight[key] = false;
       delete recovering[key];
       lastSent[key] = avOf(key);
+      var sf = findField.apply(null, key.split('.'));
+      if (sf && sf.type === 'password')
+        writeBack(key, batch.sent && batch.sent[key], lastSent[key]);
     }
     flushQueued();
     maybeSync();
@@ -1327,13 +1459,19 @@ var parasol = (function () {
       var key = batch.keys[i];
       inFlight[key] = false;
       delete recovering[key];
+      var field = findField.apply(null, key.split('.'));
+      var isPwd = field && field.type === 'password';
       if (msg.e && msg.e[key]) {
         lastSent[key] = avOf(key);
         writeBack(key, batch.sent[key], lastSent[key]);
         showError('Rejected: ' + labelOf(key));
       } else if (msg.d && key in msg.d) {
-        lastSent[key] = msg.d[key];
+        var decided = isPwd ? passwordDecidedValue(field, msg.d[key]) : msg.d[key];
+        lastSent[key] = decided;
         writeBack(key, batch.sent[key], msg.d[key]);
+      } else if (isPwd) {
+        lastSent[key] = avOf(key);
+        writeBack(key, batch.sent[key], lastSent[key]);
       } else {
         lastSent[key] = avOf(key);
       }
@@ -1368,7 +1506,14 @@ var parasol = (function () {
     var parts = key.split('.');
     var field = findField(parts[0], parts[1]);
     if (!field) return;                       // before any bookkeeping
-    lastSent[key] = value;
+    if (field.type === 'password' && field.opts && field.opts.set === true &&
+        value === passwordMask(field)) return;
+    if (field.type === 'password') {
+      if (!field.opts) field.opts = {};
+      lastSent[key] = passwordWireValue(field, field.opts);
+    } else {
+      lastSent[key] = value;
+    }
     inFlight[key] = true;
     var i = nextId++;                         // Task 4 closes over this
     pending[i] = { keys: [key], sent: {}, retried: retried === true };
@@ -1388,6 +1533,10 @@ var parasol = (function () {
    */
   function onUserInput(key, newValue) {
     if (inFlight[key]) return;
+    var p = key.split('.');
+    var field = findField(p[0], p[1]);
+    if (field && field.type === 'password' && field.opts && field.opts.set === true &&
+        newValue === passwordMask(field)) return;
     var ls = lastSent[key];
     if (String(newValue) === String(ls)) return;
     sendToServer(key, newValue);
@@ -1445,8 +1594,8 @@ var parasol = (function () {
       var mask = field && field.type === 'password';
       var tr = document.createElement('tr');
       appendCell(tr, row.label);
-      appendCell(tr, mask ? '********' : row.local == null ? '' : String(row.local));
-      appendCell(tr, mask ? '********' : row.server == null ? '' : String(row.server));
+      appendCell(tr, mask ? passwordMask(field) : row.local == null ? '' : String(row.local));
+      appendCell(tr, mask ? passwordMask(field) : row.server == null ? '' : String(row.server));
       tbody.appendChild(tr);
     }
     if (!serverDialog.open) serverDialog.showModal();
@@ -1467,6 +1616,14 @@ var parasol = (function () {
       var parts = row.key.split('.');
       var field = findField(parts[0], parts[1]);
       if (!field) continue;
+      if (field.type === 'password') {
+        if (!field.opts) field.opts = {};
+        field.opts.set = row.server === passwordMask(field);
+        field.opts.value = passwordWireValue(field, field.opts);
+        populateFromGroups([{ id: parts[0], fields: [field] }]);
+        lastSent[row.key] = field.opts.value;
+        continue;
+      }
       field.opts.value = row.server;
       populateFromGroups([{ id: parts[0], fields: [field] }]);
       lastSent[row.key] = row.server;
@@ -1482,7 +1639,10 @@ var parasol = (function () {
       var parts = row.key.split('.');
       var field = findField(parts[0], parts[1]);
       if (!field || field.type === 'file') continue;
-      sendToServer(row.key, readFormValue(parts));
+      var kv = readFormValue(parts);
+      if (field.type === 'password' && field.opts && field.opts.set === true &&
+          kv === passwordMask(field)) continue;
+      sendToServer(row.key, kv);
     }
     finishServerDialog();
   }
@@ -1667,7 +1827,7 @@ var parasol = (function () {
   function revalidateAll() {
     var fields = configForm.querySelectorAll('input, select, textarea');
     for (var fi = 0; fi < fields.length; fi++) {
-      if (fields[fi].name) fields[fi].setAttribute('aria-invalid', fields[fi].checkValidity() ? 'false' : 'true');
+      if (fields[fi].name) fields[fi].setAttribute('aria-invalid', fieldValid(fields[fi], fieldForElement(fields[fi])) ? 'false' : 'true');
     }
     var details = configForm.querySelectorAll('details');
     for (var di = 0; di < details.length; di++) {
@@ -1748,13 +1908,23 @@ var parasol = (function () {
   function bindFieldInput(el, key, isStatus) {
     if (isStatus || el._parasolBound) return;
     el._parasolBound = true;
+    var parts = key.split('.');
+    var field = findField(parts[0], parts[1]);
+    if (el.type === 'password' && !el._parasolFocus) {
+      el._parasolFocus = true;
+      el.addEventListener('focus', function () {
+        if (field && field.opts && field.opts.set === true && el.value === passwordMask(field)) el.select();
+      });
+    }
     var handler = function () {
       formInteracted = true;
-      var valid = el.checkValidity();
+      var valid = fieldValid(el, field);
       if (valid && el.indeterminate && el.required) valid = false;
       el.setAttribute('aria-invalid', valid ? 'false' : 'true');
       if (!valid) { var d = el.closest('details'); if (d) d.open = true; updateUI(); return; }
-      var val = readFormValue(key.split('.'));
+      if (field && field.type === 'password' && field.opts && field.opts.set === true &&
+          el.value === passwordMask(field)) { updateUI(); return; }
+      var val = readFormValue(parts);
       onUserInput(key, val);
       updateUI();
     };
@@ -2253,6 +2423,11 @@ var parasol = (function () {
       findStatusField: findStatusField,
       findAnyField: findAnyField,
       findButton: findButton,
+      passwordMask: passwordMask,
+      passwordWireValue: passwordWireValue,
+      passwordDecidedValue: passwordDecidedValue,
+      fieldValid: fieldValid,
+      formValid: formValid,
       applyOptionsPatch: applyOptionsPatch,
       syncFieldOptions: syncFieldOptions,
       refreshFieldOptions: refreshFieldOptions,

@@ -225,14 +225,15 @@ describe('server-change dialog', function () {
     var dlg = document.getElementById('server-dialog')
     if (dlg.open) dlg.close()
     window.__test.pendingServer = []
+    var mask = '\u2022'.repeat(8)
     document.querySelector('#config-form').innerHTML =
       '<input name="wifi.ssid" value="old" />' +
-      '<input type="password" name="wifi.secret" value="localpass" />' +
+      '<input type="password" name="wifi.secret" value="' + mask + '" />' +
       '<input type="range" name="led.brightness" value="10" min="0" max="255" />'
     window.__test.groups = [
       { id: 'wifi', fields: [
         { key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'old' } },
-        { key: 'secret', type: 'password', label: 'Secret', opts: { value: 'oldpass' } },
+        { key: 'secret', type: 'password', label: 'Secret', opts: { set: true, attrs: { minlength: 8 } } },
       ] },
       { id: 'led', fields: [
         { key: 'brightness', type: 'range', label: 'Brightness', opts: { value: 10 } },
@@ -245,7 +246,7 @@ describe('server-change dialog', function () {
     window.__test.inFlight = {}
     window.__test.pending = {}
     window.__test.recovering = {}
-    window.__test.lastSent = { 'wifi.ssid': 'old', 'wifi.secret': 'oldpass', 'led.brightness': 10 }
+    window.__test.lastSent = { 'wifi.ssid': 'old', 'wifi.secret': mask, 'led.brightness': 10 }
     window.setBaseline()
     window.wireButtons()
     window.updateUI()
@@ -326,22 +327,22 @@ describe('server-change dialog', function () {
   it('updates rows live and closes when the last row resolves', function () {
     pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'new' }] } })
     expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(1)
-    pushSettings({ wifi: { secret: ['password', 'Secret', { value: 'serverpass' }] } })
+    pushSettings({ wifi: { secret: ['password', 'Secret', { set: false }] } })
     expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(2)
     pushSettings({ wifi: { ssid: ['text', 'SSID', { value: 'old' }] } })
     expect(document.getElementById('server-dialog').open).toBe(true)
     expect(document.getElementById('server-dialog').querySelectorAll('tbody tr').length).toBe(1)
     expect(window.__test.lastSent['wifi.ssid']).toBe('old')
-    pushSettings({ wifi: { secret: ['password', 'Secret', { value: 'localpass' }] } })
+    pushSettings({ wifi: { secret: ['password', 'Secret', { set: true }] } })
     expect(document.getElementById('server-dialog').open).toBe(false)
-    expect(window.__test.lastSent['wifi.secret']).toBe('localpass')
+    expect(window.__test.lastSent['wifi.secret']).toBe('\u2022'.repeat(8))
   })
 
   it('masks password columns for any password field', function () {
-    pushSettings({ wifi: { secret: ['password', 'Secret', { value: 'serverpass' }] } })
+    pushSettings({ wifi: { secret: ['password', 'Secret', { set: false }] } })
     var cells = document.getElementById('server-dialog').querySelectorAll('tbody tr td')
-    expect(cells[1].textContent).toBe('********')
-    expect(cells[2].textContent).toBe('********')
+    expect(cells[1].textContent).toBe('\u2022'.repeat(8))
+    expect(cells[2].textContent).toBe('\u2022'.repeat(8))
   })
 
   it('does not close on Escape cancel or backdrop click', function () {
@@ -3054,7 +3055,7 @@ describe('aria-invalid', function () {
   it('marks required-empty field as invalid on renderForm', function () {
     document.querySelector('#config-form').innerHTML = ''
     window.__test.groups = [{ id: 'wifi', label: 'WiFi', fields: [
-      { key: 'password', type: 'password', label: 'Password', opts: { attrs: { required: true }, value: '' } }
+      { key: 'password', type: 'password', label: 'Password', opts: { set: false, attrs: { required: true }, value: '' } }
     ]}]
     window.__test.statusGroups = []
     window.renderForm()
@@ -3066,7 +3067,7 @@ describe('aria-invalid', function () {
   it('opens details section on renderForm when it has aria-invalid child', function () {
     document.querySelector('#config-form').innerHTML = ''
     window.__test.groups = [{ id: 'wifi', label: 'WiFi', fields: [
-      { key: 'password', type: 'password', label: 'Password', opts: { attrs: { required: true }, value: '' } }
+      { key: 'password', type: 'password', label: 'Password', opts: { set: false, attrs: { required: true }, value: '' } }
     ]}]
     window.__test.statusGroups = []
     window.renderForm()
@@ -3133,7 +3134,7 @@ describe('partial server update', function () {
     window.__test.groups = [
       { id: 'wifi', fields: [
         { key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'Net' } },
-        { key: 'password', type: 'password', label: 'Password', opts: { value: '' } },
+        { key: 'password', type: 'password', label: 'Password', opts: { set: false, value: '' } },
       ]},
       { id: 'gpio', fields: [
         { key: 'pin', type: 'number', label: 'Pin', opts: { value: 2 } },
@@ -3168,7 +3169,7 @@ describe('rapid blur events across different fields', function () {
     window.__test.groups = [
       { id: 'wifi', fields: [
         { key: 'ssid', type: 'text', label: 'SSID', opts: { value: '' } },
-        { key: 'password', type: 'password', label: 'Password', opts: { value: '' } },
+        { key: 'password', type: 'password', label: 'Password', opts: { set: false, value: '' } },
       ]},
     ]
     window.__test.lastSent = {}
@@ -3214,7 +3215,7 @@ describe('Keep mine sends only the dialog rows', () => {
     window.__test.groups = [
       { id: 'wifi', fields: [
         { key: 'ssid', type: 'text', label: 'SSID', opts: { value: 'oldSsid' } },
-        { key: 'pwd', type: 'password', label: 'Pwd', opts: { value: 'oldPwd' } }
+        { key: 'pwd', type: 'password', label: 'Pwd', opts: { set: false, value: '' } }
       ]}
     ]
     var ssidInput = document.createElement('input')
@@ -3224,10 +3225,10 @@ describe('Keep mine sends only the dialog rows', () => {
     var pwdInput = document.createElement('input')
     pwdInput.type = 'password'
     pwdInput.name = 'wifi.pwd'
-    pwdInput.value = 'oldPwd'
+    pwdInput.value = ''
     document.querySelector('#config-form').appendChild(pwdInput)
 
-    window.__test.lastSent = { 'wifi.pwd': 'oldPwd' }
+    window.__test.lastSent = { 'wifi.pwd': '' }
     window.__test.dirty = true
 
     var sentKeys = []
