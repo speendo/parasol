@@ -76,7 +76,9 @@ static const prsl_field_opts_t uptime_opts = { .is_status = true };
 void app_main(void) {
     nvs_flash_init();
     WiFi.mode(WIFI_AP);
-    WiFi.softAP("parasol-config", NULL);
+    /* Replace CHANGE-ME-AP before use; see examples/secure for an
+     * application-level gate. */
+    WiFi.softAP("parasol-config", "CHANGE-ME-AP");
     AsyncWebServer server(80);
 
     prsl_add_group("wifi", "Wi-Fi Setup");

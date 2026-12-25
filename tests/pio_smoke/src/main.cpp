@@ -8,8 +8,10 @@ void simple_app_main(void);
 void ota_app_main(void);
 void upload_app_main(void);
 void secure_app_main(void);
+void basic_app_main(void);
 static void (*const examples[])(void) = {
-    simple_app_main, ota_app_main, upload_app_main, secure_app_main
+    simple_app_main, ota_app_main, upload_app_main, secure_app_main,
+    basic_app_main
 };
 
 AsyncWebServer server(80);

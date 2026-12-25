@@ -66,18 +66,20 @@ and begins serving.
 
 > **Security note:** Parasol adds no authentication, and plain HTTP is not
 > encrypted; anyone who can reach the device on the network can use enabled
-> settings, upload, and reboot endpoints. Password fields are write-only, but a
-> secret still crosses the wire once on set/clear over plain HTTP, and
-> NVS/RAM storage is neither encrypted nor zeroized. Cross-origin hardening is
-> built in: mutating JSON POST routes require `Content-Type: application/json`
-> (`415` otherwise, before the body is parsed/applied), no CORS headers or
-> `OPTIONS` handling are added, and `/api/events` WebSocket upgrades reject a
-> present foreign `Origin` with `403` (missing `Origin` is allowed for
-> non-browser clients; `Origin: null` is rejected). These are mitigations, not
-> authentication: DNS rebinding remains possible when an attacker controls
-> both `Origin` and `Host`, and a TLS/reverse proxy must preserve the external
-> `Host` including a non-default port. Use TLS or a proxy and an application
-> gate such as [`examples/secure`](../../examples/secure/README.md); see
+> settings, upload, and reboot endpoints. The example AP password must be at
+> least 8 characters (replace `CHANGE-ME-AP` before use). Password fields
+> are write-only, but a secret still crosses the wire once on set/clear over
+> plain HTTP, and NVS/RAM storage is neither encrypted nor zeroized.
+> Cross-origin hardening is built in: mutating JSON POST routes require
+> `Content-Type: application/json` (`415` otherwise, before the body is
+> parsed/applied), no CORS headers or `OPTIONS` handling are added, and
+> `/api/events` WebSocket upgrades reject a present foreign `Origin` with `403`
+> (missing `Origin` is allowed for non-browser clients; `Origin: null` is
+> rejected). These are mitigations, not authentication: DNS rebinding remains
+> possible when an attacker controls both `Origin` and `Host`, and a
+> TLS/reverse proxy must preserve the external `Host` including a non-default
+> port. Use TLS or a proxy and an application-level gate such as
+> [`examples/secure/README.md`](../../examples/secure/README.md); see
 > [Passwords and security](../reference/behavior.md#passwords-and-security).
 
 ---

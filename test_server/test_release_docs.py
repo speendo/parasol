@@ -37,3 +37,17 @@ def test_reference_docs_link_stability():
         text = (ROOT / name).read_text()
         assert "Stability" in text
         assert "README.md#stability" in text
+
+
+def test_basic_example_ap_is_password_protected_and_documented():
+    example = (ROOT / "examples/basic/main.c").read_text()
+    assert 'WiFi.softAP("parasol-config", NULL)' not in example
+    assert 'WiFi.softAP("parasol-config", "CHANGE-ME-AP")' in example
+    quick = " ".join(
+        (ROOT / "docs/guides/quick-start.md").read_text().replace(">", " ").split())
+    lower = quick.lower()
+    assert "at least 8 characters" in lower
+    assert "ap password" in lower
+    assert "examples/secure" in lower
+    assert "authentication" in lower
+    assert "plain http is not encrypted" in lower
