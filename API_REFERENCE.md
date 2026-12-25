@@ -19,6 +19,7 @@ WebSocket — all from firmware.
   - [Field types](#field-types)
   - [Field options](#field-options)
     - [Attrs format](#attrs-format)
+  - [Password fields](#password-fields)
   - [Simple fields](#simple-fields)
   - [Select and radio fields](#select-and-radio-fields)
   - [Replaceable options and text suggestions](#replaceable-options-and-text-suggestions)
@@ -237,7 +238,7 @@ prsl_add_group("auto_label_group", NULL); /* renders as "Auto Label Group" */
 |---|---|---|
 | `PRSL_TEXT`* | `<input type="text">` | Editable settings text |
 | `PRSL_NUMBER`* | `<input type="number">` | Stored as a JSON number |
-| `PRSL_PASSWORD` | `<input type="password">` | Masked in the browser; transmitted normally |
+| `PRSL_PASSWORD` | `<input type="password">` | Write-only: wire carries boolean `set`, never `value`; see [Password fields](#password-fields) |
 | `PRSL_EMAIL`* | `<input type="email">` | Browser validates email format |
 | `PRSL_TEL`* | `<input type="tel">` | |
 | `PRSL_URL`* | `<input type="url">` | Browser validates URL format |
@@ -350,16 +351,18 @@ typedef struct {
     prsl_set_cb_t  on_set;
     const char    *help;
     const char    *attrs;
+    bool           clear_disabled;
 } prsl_field_opts_t;
 ```
 
 | Field | Description |
 |---|---|
 | `is_status` | `true` renders a read-only status field; default `false`. |
-| `on_get` | Called once per field at init (and by `prsl_reset`) to load a persisted string value. `NULL` starts empty; for `PRSL_CHECKBOX`, `NULL` means indeterminate. |
-| `on_set` | Called on value changes and on Save with a typed `prsl_val_t`. `NULL` auto-accepts. The callback decides whether to accept or transform the change: accept by writing back with `prsl_set_val`/`prsl_set_*`, or write nothing to discard. Return anything other than `ESP_OK` to reject. Persistence happens in `on_save`. |
+| `on_get` | Called once per field at init (and by `prsl_reset`) to load a persisted string value. `NULL` starts empty; for `PRSL_CHECKBOX`, `NULL` means indeterminate. For `PRSL_PASSWORD`, return the real secret stored internally; the library never serializes it. |
+| `on_set` | Called on value changes and on Save with a typed `prsl_val_t`. `NULL` auto-accepts. The callback decides whether to accept or transform the change: accept by writing back with `prsl_set_val`/`prsl_set_*`, or write nothing to discard. Return anything other than `ESP_OK` to reject. Persistence happens in `on_save`. For `PRSL_PASSWORD`, see [Password fields](#password-fields). |
 | `help` | Helper text shown below the field; `NULL` means none. |
 | `attrs` | JSON string of extra HTML attributes; see [Attrs format](#attrs-format). |
+| `clear_disabled` | Password presentation only; default `false` shows the Clear control for editable settings password fields when a secret is set, `true` hides it. Ignored for non-password and status fields. It does not block a direct `value: null` clear; reject `PRSL_VAL_NULL` in `on_set` if clearing must be forbidden. |
 
 `prsl_val_kind_t` values are `PRSL_VAL_STRING`, `PRSL_VAL_NUMBER`,
 `PRSL_VAL_BOOL`, and `PRSL_VAL_NULL`. The `value` pointer is valid only for
@@ -387,6 +390,67 @@ applied to rendered input/select/textarea/file controls; radio groups
 currently do not apply `attrs` to their inputs. These are browser
 validation/presentation hints, not security boundaries; validate untrusted
 values on the device.
+
+### Password fields
+
+`PRSL_PASSWORD` fields are write-only end to end. The store keeps the real
+secret internally so `prsl_get()`/`on_save`/firmware use it normally, but
+settings, status, sync replies, pushes/reconnects, and ack payloads never
+contain it. Wire opts carry `"set": true|false` (true iff the stored value is a
+non-empty string) and no `"value"` key. Editable settings password fields add
+`"clearable": false` only when `clear_disabled` is true; status password fields
+are write-only too and never render a Clear control.
+
+```c
+static const prsl_field_opts_t pass_opts = {
+    .on_get  = load_pass,          /* returns the real secret, or "" when unset */
+    .on_set  = on_pass_change,     /* handles PRSL_VAL_STRING set and PRSL_VAL_NULL clear */
+    .help    = "Stored - type to replace",
+    .attrs   = "{\"minlength\":8,\"maxlength\":64}",
+};
+prsl_add_field(PRSL_PASSWORD, "wifi", "pass", "Password", &pass_opts);
+```
+
+- `on_get` returns the real secret; it is loaded into the store and never sent
+  to the browser. Keep the library store synchronized with the real secret
+  inside `on_set` using `prsl_set_str`/`prsl_set_val` (or via `on_get`). `set`
+  is derived from the store, so an `on_set` that keeps its secret only in a
+  private static without updating the store reports the wrong `set` state.
+- `on_set` receives `PRSL_VAL_STRING` for a non-empty replacement string, or
+  `PRSL_VAL_NULL` for an explicit clear (`"value": null`). An omitted field,
+  missing `value`, or empty string means keep and never calls `on_set`. Any
+  other JSON type rejects the field/batch as invalid.
+- Do not reject an explicit clear with `clear_disabled`; that flag is
+  presentation only. If firmware must forbid clearing, reject
+  `PRSL_VAL_NULL` in `on_set` (the client then shows the rejection).
+- Ack `d["group.key"]` for a password is a boolean set state, not the secret.
+  A rejected clear/key still appears in `d` with the current set state and in
+  `e` naming the key.
+- The browser renders a stored password as `•` (U+2022) repeated
+  `parseInt(attrs.minlength, 10)` times when that is a positive integer, else
+  8 (capped at 256). A stored-password sentinel is valid even if
+  `pattern`/`minlength`/`maxlength` cannot match the mask; constraints apply
+  only to typed replacements. An untouched sentinel is never sent back.
+- A password equal to the exact rendered mask string of `•` characters is
+  reserved/unsupported: the browser treats it as the untouched stored-password
+  sentinel when `set === true`, so it cannot be set through the bundled UI.
+  Use any other password string.
+- Clicking Clear discards an unsent draft, waits for any in-flight password
+  apply/recovery to finish, then sends `value: null`. Save waits for pending,
+  in-flight, or recovering password applies, omits password fields from its
+  request body, and aborts if a password apply was rejected or recovery ended
+  unresolved. `on_save` reads the decided secret from the store.
+- Never log or echo the store's password value from firmware or examples
+  (including serial status commands).
+
+Write-only passwords do not make the API secure on their own: a secret still
+crosses the wire once on set/clear over plain HTTP, Parasol adds no TLS or
+authentication, storage in NVS/RAM is not encrypted or zeroized when replaced,
+and `clear_disabled` is only UI presentation. The 0.13 release also requires
+cross-origin content-type/Origin hardening because write-only fields prevent
+secret read-back but not foreign mutations/clears; ship both together. See
+[the behavior reference](docs/reference/behavior.md#passwords-and-security) and
+[the secure example](examples/secure/README.md).
 
 ### Simple fields
 

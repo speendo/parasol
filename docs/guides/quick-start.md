@@ -64,6 +64,16 @@ Parasol. `prsl_init` takes a pointer to this server and wires the HTTP routes
 and embedded assets; `prsl_start` creates the `/api/events` WebSocket endpoint
 and begins serving.
 
+> **Security note:** Parasol adds no authentication, and plain HTTP is not
+> encrypted; anyone who can reach the device on the network can use enabled
+> settings, upload, and reboot endpoints. Password fields are write-only, but a
+> secret still crosses the wire once on set/clear over plain HTTP, and
+> NVS/RAM storage is neither encrypted nor zeroized. Use TLS or a proxy and an
+> application gate such as [`examples/secure`](../../examples/secure/README.md);
+> see [Passwords and security](../reference/behavior.md#passwords-and-security).
+> The 0.13 release also requires cross-origin hardening in the same release,
+> because write-only fields do not prevent foreign mutations or clears.
+
 ---
 
 ## Step 2: Load and validate values
@@ -121,7 +131,9 @@ static esp_err_t on_ssid_change(const char *group_id, const char *key,
 Return `ESP_OK` to accept, or anything else to reject. Writing the value back
 with `prsl_set_val` (or a `prsl_set_*` setter) accepts it; write nothing to
 discard it. Mark dirty only when applied values differ from persisted values.
-The ownership and concurrency rules are in the
+`load_pass` returns the real secret internally so the library store holds it;
+the library never sends a `PRSL_PASSWORD` value back to the browser. The
+ownership and concurrency rules are in the
 [behavior reference](../reference/behavior.md).
 
 ---
@@ -153,6 +165,18 @@ prsl_add_field(PRSL_PASSWORD, "wifi", "pass", "Password", &pass_opts);
 static const prsl_field_opts_t uptime_opts = { .is_status = true };
 prsl_add_field(PRSL_TEXT, "system", "uptime", "Uptime", &uptime_opts);
 ```
+
+`PRSL_PASSWORD` is write-only: the wire carries `"set": true|false` and no
+`value`. A stored password appears as bullets (`•`, repeated positive-integer
+`attrs.minlength` or 8, capped at 256) with a **Clear** button unless the field
+sets `clear_disabled = true` (presentation only; reject `PRSL_VAL_NULL` in
+`on_set` to forbid clearing). Type a new password to replace it, or press
+**Clear** to send an explicit `value: null`; omitted, missing, or empty input
+keeps the stored secret. The exact rendered bullet-mask string is reserved and
+unsupported as a password. Keep the store synchronized with `prsl_set_*` in
+`on_set`, and never log or echo the password. See
+[Password fields](../../API_REFERENCE.md#password-fields) and
+[Passwords and security](../reference/behavior.md#passwords-and-security).
 
 Use `prsl_add_field_opts` for select/radio option lists, or for initial
 suggestions on an editable text field. Use `prsl_add_file_field` for uploads

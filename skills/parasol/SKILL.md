@@ -37,6 +37,7 @@ genuine requirement or conflicting project constraint is unresolved.
 | Callbacks | Keep callbacks brief and non-blocking; put long work outside request callbacks and report progress through runtime state, messages, or updates. |
 | C++ API shape | Use `static const` option/button structs; inline C99 compound literals are a non-standard C++ extension that strict toolchains reject. Read values with the getter matching their stored type (`prsl_get` for strings; typed getters for numbers/bools). |
 | Buttons | Buttons are one-shot triggers whose actions may be asynchronous; they have no stored value and no dirty/Save/Reset participation. Device state owns availability; guard handlers and update button state in parallel. |
+| Passwords | `PRSL_PASSWORD` is write-only: `on_get` returns the real secret into the internal store, `on_set` receives a non-empty string or `PRSL_VAL_NULL` for clear, omitted/empty input keeps the secret without calling it, and firmware must keep the store synced with `prsl_set_*` so `set` is accurate. Never log or echo the password. |
 | Uploads | Use `prsl_add_file_field` for `PRSL_FILE`, not `prsl_add_field`; treat uploads as untrusted device input (see Uploads). |
 | Runtime options | `prsl_set_field_options` targets select/radio fields in settings or status, and editable settings text suggestions; never status text fields. Replacing options never changes a field value or dirty state. |
 | Shutdown | Call `prsl_stop()` only from the main task at a quiet moment, never from a library callback. It is not a reboot step. |
@@ -252,6 +253,36 @@ Keep three layers distinct:
 - Buttons can read current applied values, including unsaved values; pressing a
   button does not save them or clear dirty.
 
+## Passwords
+
+- `PRSL_PASSWORD` fields are write-only end to end. The store keeps the real
+  secret internally for `prsl_get()`/`on_save`; `on_get` returns that real
+  secret at init/reset. Settings, status, sync, pushes/reconnect, and ack
+  payloads carry only `"set": true|false` and never `"value"`; ack `d` is the
+  boolean set state, not secret equality.
+- `on_set` receives `PRSL_VAL_STRING` for a non-empty replacement or
+  `PRSL_VAL_NULL` for an explicit clear (`"value": null`). Omitted field,
+  missing `value`, or empty string keeps the stored secret and does not call
+  `on_set`; any other JSON type rejects the field/batch. Keep the library
+  store synced via `prsl_set_str`/`prsl_set_val` in `on_set` (or `on_get`),
+  because `set` is derived from the store.
+- `clear_disabled = true` in field opts hides the Clear control for editable
+  settings fields only; it is presentation only and does not block a direct
+  `value: null` call. Reject `PRSL_VAL_NULL` in `on_set` to forbid clears.
+  Status passwords are write-only too and never render Clear.
+- The browser shows a stored secret as `•` (U+2022) bullets: positive-integer
+  `attrs.minlength` or 8, capped at 256. An untouched mask is valid even if
+  `pattern`/`minlength`/`maxlength` cannot match it; constraints apply only to
+  typed replacements. A password equal to that exact mask string is reserved
+  and unsupported. Clear discards a draft, waits for in-flight password work,
+  then sends `null`; Save waits for password applies, omits password fields
+  from its body, and aborts on rejection/unresolved recovery.
+- Write-only does not add TLS, authentication, or storage encryption: a secret
+  still crosses plain HTTP on set/clear, NVS/RAM is not encrypted or zeroized
+  when replaced, and recovery/sync can only confirm set/unset, not secret
+  equality. Never log or echo the stored password on serial or elsewhere. The
+  0.13 release also requires cross-origin hardening in the same release.
+
 ## Buttons and asynchronous work
 
 - `on_press` starts work and returns promptly. Enable/disable the button with
@@ -293,7 +324,9 @@ Keep three layers distinct:
 - Parasol adds no authentication. The UI and API are unauthenticated unless the
   application gates them. Point users to `examples/secure/README.md` for a
   cookie-based guard and explain the HTTP/TLS proxy limitations; do not claim
-  the library secures credentials or uploads.
+  the library secures credentials or uploads. Password fields are write-only
+  (see Passwords above), but plain HTTP/TLS, no-auth, storage, and cross-origin
+  limits still apply; never log or echo stored secrets.
 
 ## Build and verification
 

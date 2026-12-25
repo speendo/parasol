@@ -62,6 +62,31 @@ npm run build
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Contributors | Living list of open work before/after 1.0, deferred items, and resolved/superseded decisions |
 | [`docs/superpowers/specs/2026-06-18-unified-settings-design.md`](docs/superpowers/specs/2026-06-18-unified-settings-design.md) | Contributors | Full architecture spec, API contract, JSON wire format, state machine *(internal design artifact — may reference superseded APIs)* |
 
+## Passwords and security
+
+`PRSL_PASSWORD` fields are write-only end to end. The device store keeps the
+real secret for `on_get`/`on_save`/`prsl_get`, but settings, status, sync,
+pushes, reconnects, and acks carry only `"set": true|false` and never `value`.
+The browser shows a stored secret as `•` (U+2022) bullets (`attrs.minlength`
+when positive, else 8, capped at 256) with a **Clear** button; typing a
+replacement or pressing Clear applies it, and empty/omitted input keeps the
+stored secret. `clear_disabled = true` only hides Clear — reject
+`PRSL_VAL_NULL` in `on_set` to forbid clearing. Keep the store in sync with
+`prsl_set_*` in `on_set` so `set` is accurate, never log or echo the password,
+and note that a password equal to the exact rendered bullet mask is reserved
+and unsupported.
+
+Write-only passwords do not add TLS or authentication: a secret still crosses
+the wire once on set/clear over plain HTTP, NVS/RAM is not encrypted or
+zeroized when replaced, and recovery/ack confirms only set/unset state, not
+secret equality. See the security note in
+[`docs/guides/quick-start.md`](docs/guides/quick-start.md), the limits in
+[`docs/reference/behavior.md`](docs/reference/behavior.md#passwords-and-security),
+and [`examples/secure`](examples/secure/README.md). The 0.13 release also
+requires cross-origin content-type/Origin hardening in the same release,
+because write-only fields prevent secret read-back but not foreign mutations or
+clears.
+
 ## AI agent skill
 
 A portable agent skill lives at [`skills/parasol/SKILL.md`](skills/parasol/SKILL.md).

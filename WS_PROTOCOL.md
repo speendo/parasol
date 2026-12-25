@@ -60,11 +60,16 @@ buttons.
       "mode":       ["select", "Mode",     {"value": "station",
                                             "options": [["station","Station"],["ap","AP"]]}],
       "signal":     ["text", "Signal",     {"value": "-47 dBm"}],
-      "connection": ["text", "Connected",  {"value": "yes"}]
+      "connection": ["text", "Connected",  {"value": "yes"}],
+      "ap_pass":    ["password", "AP Password", {"set": true}]
     }
   }
 }
 ```
+
+Status password fields are write-only too: opts carry `set` and no `value`,
+and status fields never render a Clear control. `clear_disabled` is ignored
+for status fields, so `clearable: false` is not emitted there.
 
 ### type: settings
 
@@ -95,9 +100,9 @@ requester's `i`.
         "help": "Find nearby 2.4 GHz networks"
       }],
       "pass": ["password", "Password", {
-        "value": "",
-        "attrs": {"maxlength": 64},
-        "help": "Wi-Fi password - up to 64 characters"
+        "set": true,
+        "attrs": {"minlength": 8, "maxlength": 64},
+        "help": "Stored - type to replace"
       }],
       "join": ["button", "Join", {
         "enabled": true,
@@ -111,6 +116,14 @@ requester's `i`.
 Field entries are `[type, label, opts]`; button entries use type `"button"` and
 have no `value`. Full entry and opts definitions are in
 [`docs/reference/field-format.md`](docs/reference/field-format.md).
+
+**Passwords are write-only:** settings, status, sync replies, pushes, and
+reconnect payloads never contain a password's `value`. They carry
+`"set": true|false` (true iff the stored value is a non-empty string), plus
+`"clearable": false` only for editable settings password fields whose firmware
+set `clear_disabled = true`. Status passwords never emit `clearable` and never
+render a Clear control. The device store keeps the real secret internally for
+`prsl_get()`/`on_save`.
 
 **`_meta`:** the only meta container. It carries:
 
@@ -191,7 +204,7 @@ applies. It is written **before** the settings broadcast the apply produces.
 {
   "type": "ack",
   "i": 7,
-  "d": {"wifi.ssid": "NewName", "wifi.mode": "station"},
+  "d": {"wifi.ssid": "NewName", "wifi.mode": "station", "wifi.pass": true},
   "e": {"wifi.mode": "rejected"}
 }
 ```
@@ -201,7 +214,11 @@ applies. It is written **before** the settings broadcast the apply produces.
   from the store after applying, not copied from what `on_set` intended. A
   transform reports the stored value, a discard reports the old value, and a
   field whose `on_set` wrote nothing reports what is stored. Keys that do not
-  exist are omitted; omission means “no value to report”.
+  exist are omitted; omission means “no value to report”. For a password key,
+  `d` is a JSON boolean set state (`true` = a non-empty secret is stored,
+  `false` = unset), never the secret and never a comparison of secret equality.
+  A rejected password (including a rejected clear) reports its current set
+  state in `d` and names the key in `e`.
 - **`e`:** per-key failures. The current protocol emits `"rejected"`. At most
   one key per batch fails, because both the WS apply path and Save abort on the
   first rejection: fields before the bad one were written, fields after it were
@@ -275,6 +292,24 @@ ESP32. The server merges the partial update into its store.
 the ack reports every key in the message that the store knows. The bundled
 browser sends one apply per field, each with its own `i`.
 
+**Password apply and Save rules:** applies and Save request bodies use the
+same entry shape for `password` fields:
+
+| Password entry | Meaning |
+|---|---|
+| Field omitted, `value` key missing, or `"value": ""` | Keep the stored secret; do not call `on_set` |
+| `"value": "newsecret"` (non-empty string) | Set a new secret; `on_set` gets `PRSL_VAL_STRING` |
+| `"value": null` | Explicit clear; `on_set` gets `PRSL_VAL_NULL` |
+| Any other JSON type | Reject the field/batch as invalid |
+
+Empty string therefore never clears a secret. A password equal to the exact
+rendered bullet-mask string (`•`, U+2022, repeated positive-integer
+`attrs.minlength` or 8, capped at 256) is reserved/unsupported: the bundled
+browser treats it as the untouched stored-password sentinel when `set` is true
+and never sends it. The browser also omits password fields from Save bodies
+(their applied store value is already decided) and waits for pending/in-flight
+password applies before Save.
+
 ### action: sync
 
 Requests a full settings payload, for recovery only — it is **not** a polling
@@ -337,6 +372,13 @@ at most once per key if the store does not hold the sent value. The ladder is
 bounded by one resend per key (the retry's timeout adopts the store value
 instead of resending again), at most one sync outstanding, and a terminal sync
 timeout after which `recovering` is cleared and typed values are left unsent.
+
+For a password, the sync reply can confirm only set/unset state, not equality
+of the stored secret. Recovery resends once only when the reported set state
+conflicts with the intent (set vs unset); when it matches, the client adopts
+that state and drops the typed value. A clear is never adopted while its
+queued `value: null` is still waiting to send. A terminal sync timeout aborts a
+waiting Save rather than persisting an unresolved password intent.
 A store that omits a recovering key from the sync reply is covered by the sync
 timeout. A too-small timeout is reconciled by the ladder: a change that landed
 is silently adopted when the sync or broadcast arrives, a transformed one can
@@ -366,6 +408,14 @@ one-off actions, the browser uses HTTP:
 All endpoints return `text/plain` bodies. During `prsl_stop()` teardown, new
 requests receive `503 Stopping`. During an active upload, Save, Reset, Reboot,
 and another upload return `409 Upload in progress`.
+
+These endpoints and the WebSocket are unauthenticated, and plain HTTP/WS is
+not encrypted. Write-only passwords keep secrets out of responses but still
+send a secret once on set/clear over the wire; use TLS or an application gate
+(see [`examples/secure`](examples/secure/README.md)). The 0.13 release also
+requires content-type and WebSocket `Origin` cross-origin hardening in the same
+release as write-only passwords, because write-only does not prevent foreign
+mutations or clears.
 
 `POST /api/button` accepts a small JSON object with non-empty `group` and
 `key`. Responses are:

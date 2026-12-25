@@ -21,6 +21,7 @@ entries is in [`API_REFERENCE.md`](../../API_REFERENCE.md).
 - [Button Entries](#button-entries)
 - [opts Dictionary](#opts-dictionary)
   - [value Coercion](#value-coercion)
+  - [Password Values](#password-values)
 - [Settings Payload](#settings-payload)
   - [File field example](#file-field-example)
 - [Status Payload](#status-payload)
@@ -103,7 +104,9 @@ entry; see [`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
 
 | Key | Type | Applies To | Description |
 |---|---|---|---|
-| `value` | any | all fields | Current value (type-coerced by the client). For `file`: the read-only label. |
+| `value` | any | all fields except `password` | Current value (type-coerced by the client). For `file`: the read-only label. Never present for `password`. |
+| `set` | boolean | password | Write-only stored state: `true` iff the stored value is a non-empty string. Always emitted for `password`; the `value` key is omitted. |
+| `clearable` | boolean | password (editable settings only) | Emitted only as `false` when firmware sets `clear_disabled = true`; omitted otherwise. Hides the Clear control in the browser (presentation only, not device enforcement). Status passwords never emit it. |
 | `options` | `[["value","Label"],...]` | select, radio, text | Allowed options or text suggestions as `[value, label]` pairs. Text suggestions apply only to editable settings fields. |
 | `accept` | string | file | File policy filter (extensions and/or MIME types) enforced by the device against declared metadata (`415`). Not a content or security guarantee. Omitted when unset. |
 | `max_size` | number | file | Device-enforced byte limit. `0` = no limit. Omitted when unset. |
@@ -123,6 +126,38 @@ they are typed and must not be smuggled through `attrs`.
 | `radio` | string (selected option's value) |
 | `number`, `range` | number (`parseFloat`) |
 | all others | string (`el.value`) |
+
+### Password Values
+
+Password opts never include `value`. Device-to-client state is the boolean
+`set` (plus `clearable: false` only when disabled on editable settings fields).
+Status password fields are write-only too and never render a Clear control.
+
+Client-to-device password values (apply and Save bodies) use this coercion and
+clear table:
+
+| Password entry | Meaning |
+|---|---|
+| Field omitted, `value` key missing, or `"value": ""` | Keep the stored secret; `on_set` is not called |
+| `"value": "newsecret"` (non-empty string) | Set the replacement secret; `on_set` gets `PRSL_VAL_STRING` |
+| `"value": null` | Explicit clear; `on_set` gets `PRSL_VAL_NULL` |
+| Any other JSON type | Reject the field/batch as invalid |
+
+The browser renders a stored secret as a mask of `•` (U+2022) repeated
+`parseInt(attrs.minlength, 10)` times when that is a positive integer, otherwise
+8 times, capped at 256. The mask is a display-only sentinel and is never sent
+back. An untouched stored-password sentinel is valid even if
+`pattern`/`minlength`/`maxlength` cannot match the mask; those constraints
+apply only to typed replacements. Typing a replacement and blurring sends it
+once; clicking Clear discards an unsent draft, waits for an in-flight password
+apply/recovery to finish, then sends `value: null`. Save waits for pending
+password applies, omits password fields from its body, and aborts if the
+password apply was rejected or recovery ended unresolved.
+
+A password equal to the exact rendered bullet-mask string is reserved and
+unsupported: when `set === true` the browser treats that exact string as the
+untouched stored-password sentinel, so it cannot be set through the bundled
+UI. Use any other password string.
 
 ---
 
@@ -146,7 +181,11 @@ and patches are in [`WS_PROTOCOL.md`](../../WS_PROTOCOL.md).
         "help": "Wi-Fi network name"
       }],
       "scan": ["button", "Scan", {"enabled": true, "help": "Find nearby 2.4 GHz networks"}],
-      "password": ["password", "Password", {"value": "", "attrs": {"maxlength": 64}}],
+      "password": ["password", "Password", {
+        "set": true,
+        "attrs": {"minlength": 8, "maxlength": 64},
+        "help": "Stored - type to replace"
+      }],
       "mode": ["select", "Mode", {
         "value": "station",
         "options": [["station","Station"],["ap","Access Point"]]
@@ -190,7 +229,9 @@ Within the settings `data` object, a file field looks like:
 ## Status Payload
 
 Status messages have no `_meta` object and no buttons. All fields render as
-disabled; the device value is authoritative.
+disabled; the device value is authoritative. Status password fields use the
+same write-only `set` opts (no `value` and no `clearable`) and never render a
+Clear control.
 
 ```json
 {
