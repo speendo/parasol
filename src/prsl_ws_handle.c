@@ -28,7 +28,9 @@ static void add_applied_values(cJSON *d, cJSON *body, prsl_store_t *store) {
             if (f) {
                 char flat[PRSL_MAX_PATH * 2 + 2];
                 snprintf(flat, sizeof(flat), "%s.%s", group->string, field->string);
-                if (f->value) {
+                if (f->type == PRSL_PASSWORD) {
+                    cJSON_AddBoolToObject(d, flat, prsl_store_password_is_set(f));
+                } else if (f->value) {
                     cJSON_AddItemToObject(d, flat, cJSON_Duplicate(f->value, 1));
                 } else {
                     cJSON_AddNullToObject(d, flat);

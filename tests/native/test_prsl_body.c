@@ -332,6 +332,144 @@ void test_apply_save_still_applies_normal_field(void) {
     TEST_ASSERT_EQUAL_STRING("MyNet", cJSON_GetStringValue(v));
 }
 
+static esp_err_t password_capture(const char *g, const char *k, const prsl_val_t *v) {
+    (void)g; (void)k;
+    set_calls++;
+    last_kind = v->kind;
+    last_str = (v->kind == PRSL_VAL_STRING) ? v->u.str : NULL;
+    return ESP_OK;
+}
+
+static void add_password_field(const char *g, const char *k, prsl_set_cb_t cb) {
+    add_field_typed(g, k, PRSL_PASSWORD, cb);
+    prsl_store_set_json(&store, g, k, cJSON_CreateString("old"));
+}
+
+void test_password_omitted_or_empty_keeps_secret(void) {
+    add_password_field("wifi", "pass", password_capture);
+    const char *bodies[] = {
+        "{\"wifi\":{}}",
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{}]}}",
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",3]}}",
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":\"\"}]}}",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        cJSON *body = cJSON_Parse(bodies[i]);
+        prsl_rejection_t rej;
+        int n = prsl_apply_body(body, &store, &rej);
+        TEST_ASSERT_EQUAL(0, n);
+        TEST_ASSERT_NULL(rej.group_id);
+        TEST_ASSERT_EQUAL(0, set_calls);
+        cJSON *v = prsl_store_get_value(&store, "wifi", "pass");
+        TEST_ASSERT_EQUAL_STRING("old", cJSON_GetStringValue(v));
+        cJSON_Delete(body);
+    }
+}
+
+void test_password_string_sets_secret(void) {
+    add_password_field("wifi", "pass", password_capture);
+    const char *json =
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":\"newpass\"}]}}";
+    cJSON *body = cJSON_Parse(json);
+    prsl_rejection_t rej;
+    int n = prsl_apply_body(body, &store, &rej);
+    TEST_ASSERT_EQUAL(1, n);
+    TEST_ASSERT_NULL(rej.group_id);
+    TEST_ASSERT_EQUAL(1, set_calls);
+    TEST_ASSERT_EQUAL(PRSL_VAL_STRING, last_kind);
+    TEST_ASSERT_EQUAL_STRING("newpass", last_str);
+    cJSON_Delete(body);
+}
+
+void test_password_null_clears_secret(void) {
+    add_password_field("wifi", "pass", password_capture);
+    const char *json =
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":null}]}}";
+    cJSON *body = cJSON_Parse(json);
+    prsl_rejection_t rej;
+    int n = prsl_apply_body(body, &store, &rej);
+    TEST_ASSERT_EQUAL(1, n);
+    TEST_ASSERT_NULL(rej.group_id);
+    TEST_ASSERT_EQUAL(1, set_calls);
+    TEST_ASSERT_EQUAL(PRSL_VAL_NULL, last_kind);
+    cJSON_Delete(body);
+}
+
+void test_password_non_string_rejected(void) {
+    const char *values[] = { "42", "true", "[1]", "{\"x\":1}" };
+    const char *fmt =
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":%s}],"
+        "\"after\":[\"text\",\"After\",{\"value\":\"applied\"}]},"
+        "\"sys\":{\"later\":[\"text\",\"Later\",{\"value\":\"applied\"}]}}";
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        for (int pass_rej = 0; pass_rej < 2; pass_rej++) {
+            prsl_store_deinit(&store);
+            prsl_store_init(&store);
+            prsl_store_add_group(&store, "wifi", "WiFi");
+            prsl_store_add_group(&store, "sys", "Sys");
+            add_password_field("wifi", "pass", password_capture);
+            add_field_no_cb("wifi", "after");
+            add_field_no_cb("sys", "later");
+
+            char json[256];
+            snprintf(json, sizeof(json), fmt, values[i]);
+            cJSON *body = cJSON_Parse(json);
+            prsl_rejection_t rej;
+            prsl_rejection_t *rejp = pass_rej ? &rej : NULL;
+            int n = prsl_apply_body(body, &store, rejp);
+            TEST_ASSERT_EQUAL(0, n);
+            TEST_ASSERT_EQUAL(0, set_calls);
+            if (rejp) {
+                TEST_ASSERT_EQUAL_STRING("wifi", rej.group_id);
+                TEST_ASSERT_EQUAL_STRING("pass", rej.key);
+            }
+            TEST_ASSERT_NULL(prsl_store_get_value(&store, "wifi", "after"));
+            TEST_ASSERT_NULL(prsl_store_get_value(&store, "sys", "later"));
+            cJSON_Delete(body);
+        }
+    }
+}
+
+void test_password_no_callback_fallback(void) {
+    add_password_field("wifi", "pass", NULL);
+
+    cJSON *body = cJSON_Parse(
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":\"newpass\"}]}}");
+    prsl_rejection_t rej;
+    int n = prsl_apply_body(body, &store, &rej);
+    TEST_ASSERT_EQUAL(1, n);
+    TEST_ASSERT_NULL(rej.group_id);
+    TEST_ASSERT_EQUAL_STRING("newpass",
+        cJSON_GetStringValue(prsl_store_get_value(&store, "wifi", "pass")));
+    cJSON_Delete(body);
+
+    body = cJSON_Parse(
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":null}]}}");
+    n = prsl_apply_body(body, &store, &rej);
+    TEST_ASSERT_EQUAL(1, n);
+    TEST_ASSERT_NULL(rej.group_id);
+    TEST_ASSERT_TRUE(cJSON_IsNull(prsl_store_get_value(&store, "wifi", "pass")));
+    cJSON_Delete(body);
+
+    prsl_store_set_json(&store, "wifi", "pass", cJSON_CreateString("old"));
+    body = cJSON_Parse("{\"wifi\":{\"pass\":[\"password\",\"Pass\",{}]}}");
+    n = prsl_apply_body(body, &store, &rej);
+    TEST_ASSERT_EQUAL(0, n);
+    TEST_ASSERT_NULL(rej.group_id);
+    TEST_ASSERT_EQUAL_STRING("old",
+        cJSON_GetStringValue(prsl_store_get_value(&store, "wifi", "pass")));
+    cJSON_Delete(body);
+
+    body = cJSON_Parse(
+        "{\"wifi\":{\"pass\":[\"password\",\"Pass\",{\"value\":\"\"}]}}");
+    n = prsl_apply_body(body, &store, &rej);
+    TEST_ASSERT_EQUAL(0, n);
+    TEST_ASSERT_NULL(rej.group_id);
+    TEST_ASSERT_EQUAL_STRING("old",
+        cJSON_GetStringValue(prsl_store_get_value(&store, "wifi", "pass")));
+    cJSON_Delete(body);
+}
+
 void test_parse_button_request_valid(void) {
     const char *json = "{\"group\":\"wifi\",\"key\":\"scan\"}";
     prsl_button_request_t req;
@@ -439,6 +577,11 @@ int main(void) {
     RUN_TEST(test_apply_skips_file_field);
     RUN_TEST(test_apply_save_skips_file_field);
     RUN_TEST(test_apply_save_still_applies_normal_field);
+    RUN_TEST(test_password_omitted_or_empty_keeps_secret);
+    RUN_TEST(test_password_string_sets_secret);
+    RUN_TEST(test_password_null_clears_secret);
+    RUN_TEST(test_password_non_string_rejected);
+    RUN_TEST(test_password_no_callback_fallback);
     RUN_TEST(test_parse_button_request_valid);
     RUN_TEST(test_parse_button_request_rejects_malformed);
     RUN_TEST(test_parse_button_request_rejects_bad_fields);

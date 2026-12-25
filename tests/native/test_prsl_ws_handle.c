@@ -222,6 +222,69 @@ void test_sync_without_id_is_protocol_error(void) {
     cJSON_Delete(e); free_reply(&r);
 }
 
+static void add_password(const char *g, const char *k, const char *v, prsl_set_cb_t cb) {
+    prsl_field_t f = {0};
+    f.group_id = g; f.key = k; f.label = k; f.type = PRSL_PASSWORD;
+    f.help = ""; f.attrs = ""; f.on_set = cb;
+    prsl_store_add_field(&store, &f);
+    if (v) prsl_store_set_json(&store, g, k, cJSON_CreateString(v));
+}
+
+static esp_err_t store_password(const char *g, const char *k, const prsl_val_t *v) {
+    if (v->kind == PRSL_VAL_STRING)
+        return prsl_store_set_json(&store, g, k, cJSON_CreateString(v->u.str));
+    if (v->kind == PRSL_VAL_NULL)
+        return prsl_store_set_json(&store, g, k, cJSON_CreateNull());
+    return ESP_ERR_INVALID_ARG;
+}
+
+void test_ack_password_reports_boolean_set(void) {
+    add_password("wifi", "pass", "old", store_password);
+    prsl_ws_reply_t r = run(
+        "{\"action\":\"apply\",\"i\":1,\"data\":{\"wifi\":{\"pass\":"
+        "[\"password\",\"Pass\",{\"value\":\"newpass\"}]}}}");
+    cJSON *ack = parse(r.to_sender);
+    cJSON *d = cJSON_GetObjectItem(ack, "d");
+    TEST_ASSERT_TRUE(cJSON_IsBool(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(d, "wifi.pass.value"));
+    TEST_ASSERT_NOT_NULL(r.to_all);
+    cJSON_Delete(ack); free_reply(&r);
+
+    r = run("{\"action\":\"apply\",\"i\":2,\"data\":{\"wifi\":{\"pass\":"
+            "[\"password\",\"Pass\",{\"value\":null}]}}}");
+    ack = parse(r.to_sender);
+    d = cJSON_GetObjectItem(ack, "d");
+    TEST_ASSERT_TRUE(cJSON_IsBool(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItem(d, "wifi.pass")));
+    cJSON_Delete(ack); free_reply(&r);
+
+    prsl_store_set_json(&store, "wifi", "pass", cJSON_CreateString("again"));
+    r = run("{\"action\":\"apply\",\"i\":3,\"data\":{\"wifi\":{\"pass\":"
+            "[\"password\",\"Pass\",{\"value\":\"\"}]}}}");
+    ack = parse(r.to_sender);
+    d = cJSON_GetObjectItem(ack, "d");
+    TEST_ASSERT_TRUE(cJSON_IsBool(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_NULL(r.to_all);
+    cJSON_Delete(ack); free_reply(&r);
+}
+
+void test_ack_password_rejection_keeps_current_state(void) {
+    add_password("wifi", "pass", "old", reject_cb);
+    prsl_ws_reply_t r = run(
+        "{\"action\":\"apply\",\"i\":4,\"data\":{\"wifi\":{\"pass\":"
+        "[\"password\",\"Pass\",{\"value\":\"secret\"}]}}}");
+    cJSON *ack = parse(r.to_sender);
+    TEST_ASSERT_EQUAL_STRING("rejected",
+        cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(ack, "e"), "wifi.pass")));
+    cJSON *d = cJSON_GetObjectItem(ack, "d");
+    TEST_ASSERT_TRUE(cJSON_IsBool(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(d, "wifi.pass")));
+    TEST_ASSERT_NULL(r.to_all);
+    cJSON_Delete(ack); free_reply(&r);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_ack_for_same_value_apply);
@@ -237,5 +300,7 @@ int main(void) {
     RUN_TEST(test_unknown_action_is_ignored);
     RUN_TEST(test_sync_returns_payload_with_id);
     RUN_TEST(test_sync_without_id_is_protocol_error);
+    RUN_TEST(test_ack_password_reports_boolean_set);
+    RUN_TEST(test_ack_password_rejection_keeps_current_state);
     return UNITY_END();
 }

@@ -45,6 +45,7 @@ int prsl_button_press_status(prsl_button_press_t result) {
 
 int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejection) {
     int count = 0;
+    bool stop = false;
     if (rejection) { rejection->group_id = NULL; rejection->key = NULL; }
 
     cJSON *group = body->child;
@@ -54,12 +55,13 @@ int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejectio
         }
         cJSON *field = group->child;
         while (field) {
-            if (rejection && rejection->group_id) break;
+            if (stop || (rejection && rejection->group_id)) break;
             if (!cJSON_IsArray(field) || cJSON_GetArraySize(field) < 3) {
                 field = field->next; continue;
             }
             cJSON *opts = cJSON_GetArrayItem(field, 2);
-            cJSON *val = cJSON_GetObjectItem(opts, "value");
+            cJSON *val = cJSON_IsObject(opts)
+                ? cJSON_GetObjectItem(opts, "value") : NULL;
 
             prsl_val_t v;
             if (val && cJSON_IsString(val)) {
@@ -78,6 +80,24 @@ int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejectio
                  * before on_set and the direct-store fallback so a settings
                  * body can never overwrite a file label. */
                 field = field->next; continue;
+            }
+            if (f && f->type == PRSL_PASSWORD) {
+                if (!val || (cJSON_IsString(val) && val->valuestring[0] == '\0')) {
+                    /* Missing value or empty string: keep stored secret. */
+                    field = field->next; continue;
+                }
+                if (cJSON_IsNull(val)) {
+                    v.kind = PRSL_VAL_NULL;
+                } else if (cJSON_IsString(val)) {
+                    v.kind = PRSL_VAL_STRING; v.u.str = val->valuestring;
+                } else {
+                    if (rejection) {
+                        rejection->group_id = group->string;
+                        rejection->key = field->string;
+                    }
+                    stop = true;
+                    break;
+                }
             }
             if (f && f->on_set) {
                 esp_err_t ae = f->on_set(group->string, field->string, &v);
@@ -100,6 +120,7 @@ int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejectio
             }
             field = field->next;
         }
+        if (stop) break;
         group = group->next;
     }
     return count;
