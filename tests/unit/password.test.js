@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 var baseFetch = window.fetch
 var BULLET = '\u2022'
@@ -362,5 +362,487 @@ describe('password server updates', function () {
     expect(input.value).toBe('')
     expect(passwordField().opts.set).toBe(false)
     expect(window.__test.sent).toEqual([])
+  })
+})
+
+describe('password Clear control', function () {
+  it('renders Clear in a role=group input group only when set and clearable', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    var input = passwordInput()
+    var row = input.parentNode
+    expect(row.getAttribute('role')).toBe('group')
+    var btn = row.querySelector('button')
+    expect(btn).not.toBeNull()
+    expect(btn.id).toBe('wifi.password-clear')
+    expect(btn.type).toBe('button')
+    expect(btn.textContent).toBe('Clear')
+    expect(btn.classList.contains('secondary')).toBe(true)
+    expect(btn.classList.contains('outline')).toBe(true)
+    expect(document.querySelector('label[for="wifi.password"]').textContent).toContain('Password')
+
+    reset()
+    settings({ wifi: { password: ['password', 'Password', { set: false }] } })
+    expect(passwordInput().parentNode.querySelector('button')).toBeNull()
+
+    reset()
+    settings({ wifi: { password: ['password', 'Password', { set: true, clearable: false }] } })
+    expect(passwordInput().parentNode.querySelector('button')).toBeNull()
+    expect(passwordField().opts.clearable).toBe(false)
+  })
+
+  it('preserves clearable from wire and drops leaked wire values', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, clearable: false, value: 'leak' }] } })
+    var f = passwordField()
+    expect(f.opts.clearable).toBe(false)
+    expect(f.opts.value).toBe(BULLET.repeat(8))
+    expect(JSON.stringify(f.opts)).not.toContain('leak')
+    expect(passwordInput().parentNode.querySelector('button')).toBeNull()
+
+    window.updateAV({ wifi: { password: ['password', 'Password', { set: true }] } })
+    expect(f.opts.clearable).toBe(false)
+    expect(JSON.stringify(f.opts)).not.toContain('leak')
+
+    reset()
+    settings({ wifi: { password: ['password', 'Password', { set: true }] } })
+    expect(passwordField().opts.clearable).toBeUndefined()
+    expect(passwordInput().parentNode.querySelector('button')).not.toBeNull()
+  })
+
+  it('adds Clear on ack true and removes it on ack false without rebuilding the form', function () {
+    reset()
+    settings({ wifi: { password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    expect(input.parentNode.querySelector('button')).toBeNull()
+    input.value = 'newsecret'
+    blur(input)
+    recv({ type: 'ack', i: 1, d: { 'wifi.password': true } })
+    var btn = document.getElementById('wifi.password-clear')
+    expect(btn).not.toBeNull()
+    expect(passwordInput()).toBe(input)
+    expect(input.value).toBe(BULLET.repeat(8))
+
+    btn.click()
+    expect(window.__test.sent.filter(function (m) { return m.action === 'apply' }).length).toBe(2)
+    recv({ type: 'ack', i: 2, d: { 'wifi.password': false } })
+    expect(document.getElementById('wifi.password-clear')).toBeNull()
+    expect(passwordInput()).toBe(input)
+    expect(input.value).toBe('')
+  })
+
+  it('clicking Clear sends null and maps ack false to empty', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var btn = document.getElementById('wifi.password-clear')
+    var down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    btn.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    btn.click()
+    var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies.length).toBe(1)
+    expect(applies[0]).toEqual({
+      action: 'apply', i: 1,
+      data: { wifi: { password: ['password', 'Password', { value: null }] } },
+    })
+    recv({ type: 'ack', i: 1, d: { 'wifi.password': false } })
+    expect(passwordInput().value).toBe('')
+    expect(passwordField().opts.set).toBe(false)
+    expect(document.getElementById('wifi.password-clear')).toBeNull()
+  })
+
+  it('rejected clear keeps the mask and reports the rejection', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    document.getElementById('wifi.password-clear').click()
+    recv({ type: 'ack', i: 1, e: { 'wifi.password': 'rejected' }, d: { 'wifi.password': true } })
+    expect(passwordInput().value).toBe(BULLET.repeat(8))
+    expect(passwordField().opts.set).toBe(true)
+    expect(document.getElementById('wifi.password-clear')).not.toBeNull()
+    expect(document.getElementById('status-text').textContent).toBe('Rejected: Password')
+  })
+
+  it('Clear discards a typed draft without applying it', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    input.value = 'typedsecret'
+    document.getElementById('wifi.password-clear').click()
+    blur(input)
+    var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies.length).toBe(1)
+    expect(applies[0].data.wifi.password[2].value).toBeNull()
+    expect(JSON.stringify(applies)).not.toContain('typedsecret')
+  })
+})
+
+describe('password Clear sequencing', function () {
+  it('queues a Clear behind an in-flight apply and sends it after ack', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    input.value = 'newsecret'
+    blur(input)
+    document.getElementById('wifi.password-clear').click()
+    var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies.length).toBe(1)
+    expect(applies[0].data.wifi.password[2].value).toBe('newsecret')
+
+    recv({ type: 'ack', i: 1, d: { 'wifi.password': true } })
+    applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies.length).toBe(2)
+    expect(applies[1].data.wifi.password[2].value).toBeNull()
+    expect(passwordInput().value).toBe(BULLET.repeat(8))
+  })
+
+  it('queued Clear still runs after a rejected in-flight apply', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    input.value = 'newsecret'
+    blur(input)
+    document.getElementById('wifi.password-clear').click()
+    recv({ type: 'ack', i: 1, e: { 'wifi.password': 'rejected' }, d: { 'wifi.password': true } })
+    var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies.length).toBe(2)
+    expect(applies[1].data.wifi.password[2].value).toBeNull()
+    recv({ type: 'ack', i: 2, d: { 'wifi.password': false } })
+    expect(passwordInput().value).toBe('')
+  })
+
+  it('queued Clear waits through timeout recovery and never resends the old secret', function () {
+    vi.useFakeTimers()
+    try {
+      settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+      connect()
+      var input = passwordInput()
+      input.value = 'newsecret'
+      blur(input)
+      vi.advanceTimersByTime(5000)
+      expect(window.__test.recovering['wifi.password'].sent).toBe('newsecret')
+      window.__test.sent = []
+      document.getElementById('wifi.password-clear').click()
+      expect(window.__test.sent.filter(function (m) { return m.action === 'apply' }).length).toBe(0)
+
+      recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }],
+      } } })
+      var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+      expect(applies.length).toBe(1)
+      expect(applies[0].data.wifi.password[2].value).toBeNull()
+      expect(JSON.stringify(window.__test.sent)).not.toContain('newsecret')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('queued Clear is sent after terminal sync timeout', function () {
+    vi.useFakeTimers()
+    try {
+      settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+      connect()
+      var input = passwordInput()
+      input.value = 'newsecret'
+      blur(input)
+      vi.advanceTimersByTime(5000)
+      window.__test.sent = []
+      document.getElementById('wifi.password-clear').click()
+      vi.advanceTimersByTime(5000)
+      var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+      expect(applies.length).toBe(1)
+      expect(applies[0].data.wifi.password[2].value).toBeNull()
+      expect(window.__test.recovering).toEqual({})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+function setupSavePosts() {
+  var posts = []
+  window.fetch = function (url, opts) {
+    if (url === '/api/settings/save') {
+      posts.push(JSON.parse(opts.body))
+      return Promise.resolve({ ok: true })
+    }
+    return Promise.resolve({ ok: true, text: function () { return Promise.resolve('') } })
+  }
+  return posts
+}
+
+describe('password Save sequencing', function () {
+  it('defers Save until a pending password apply settles and omits password fields', function () {
+    settings({
+      wifi: {
+        ssid: ['text', 'SSID', { value: 'old' }],
+        password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }],
+      },
+    })
+    connect()
+    var posts = setupSavePosts()
+    var input = passwordInput()
+    input.value = 'newsecret'
+    blur(input)
+    document.querySelector('[name="wifi.ssid"]').value = 'newssid'
+    window.handleSaveApply()
+    expect(posts.length).toBe(0)
+
+    recv({ type: 'ack', i: 1, d: { 'wifi.password': true } })
+    expect(posts.length).toBe(1)
+    expect(posts[0].wifi.password).toBeUndefined()
+    expect(posts[0].wifi.ssid[2].value).toBe('newssid')
+  })
+
+  it('aborts a queued Save when the password apply is rejected', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var posts = setupSavePosts()
+    var input = passwordInput()
+    input.value = 'newsecret'
+    blur(input)
+    window.handleSaveApply()
+    expect(posts.length).toBe(0)
+    recv({ type: 'ack', i: 1, e: { 'wifi.password': 'rejected' }, d: { 'wifi.password': true } })
+    expect(posts.length).toBe(0)
+  })
+
+  it('resumes a deferred Save after ack even when dirty has not arrived', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var posts = setupSavePosts()
+    var input = passwordInput()
+    input.value = 'newsecret'
+    blur(input)
+    window.__test.dirty = false
+    window.handleSaveApply()
+    expect(posts.length).toBe(0)
+    recv({ type: 'ack', i: 1, d: { 'wifi.password': true } })
+    expect(posts.length).toBe(1)
+    expect(posts[0].wifi).toBeUndefined()
+  })
+
+  it('defers Save behind a pending Clear and aborts if the Clear is rejected', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var posts = setupSavePosts()
+    document.getElementById('wifi.password-clear').click()
+    window.handleSaveApply()
+    expect(posts.length).toBe(0)
+    recv({ type: 'ack', i: 1, e: { 'wifi.password': 'denied' }, d: { 'wifi.password': true } })
+    expect(posts.length).toBe(0)
+  })
+
+  it('defers Save through timeout and recovery, then resumes on a matching reply', function () {
+    vi.useFakeTimers()
+    try {
+      settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+      connect()
+      var posts = setupSavePosts()
+      var input = passwordInput()
+      input.value = 'newsecret'
+      blur(input)
+      window.handleSaveApply()
+      vi.advanceTimersByTime(5000)
+      expect(posts.length).toBe(0)
+      recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }],
+      } } })
+      expect(posts.length).toBe(1)
+      expect(posts[0].wifi).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps Save deferred through a recovery resend and resumes after its ack', function () {
+    vi.useFakeTimers()
+    try {
+      settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+      connect()
+      var posts = setupSavePosts()
+      var input = passwordInput()
+      input.value = 'newsecret'
+      blur(input)
+      window.handleSaveApply()
+      vi.advanceTimersByTime(5000)
+      recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }],
+      } } })
+      expect(posts.length).toBe(0)
+      var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+      expect(applies[1].i).toBe(3)
+      expect(applies[1].data.wifi.password[2].value).toBe('newsecret')
+      recv({ type: 'ack', i: 3, d: { 'wifi.password': true } })
+      expect(posts.length).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('aborts a deferred Save on terminal sync timeout', function () {
+    vi.useFakeTimers()
+    try {
+      settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+      connect()
+      var posts = setupSavePosts()
+      var input = passwordInput()
+      input.value = 'newsecret'
+      blur(input)
+      vi.advanceTimersByTime(5000)
+      window.handleSaveApply()
+      expect(posts.length).toBe(0)
+      vi.advanceTimersByTime(5000)
+      expect(posts.length).toBe(0)
+      expect(window.__test.recovering).toEqual({})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('password server-change dialog handling', function () {
+  it('adopts the set state on Keep mine with no typed draft instead of sending the mask', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    window.__test.sent = []
+    pushSettings({ wifi: { password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }] } })
+    expect(document.getElementById('server-dialog').open).toBe(true)
+    document.getElementById('server-keep').click()
+    var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies).toEqual([])
+    expect(passwordInput().value).toBe('')
+    expect(passwordField().opts.set).toBe(false)
+    expect(window.__test.lastSent['wifi.password']).toBe('')
+
+    reset()
+    settings({ wifi: { password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }] } })
+    connect()
+    window.__test.sent = []
+    pushSettings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    document.getElementById('server-keep').click()
+    expect(window.__test.sent.filter(function (m) { return m.action === 'apply' }).length).toBe(0)
+    expect(passwordInput().value).toBe(BULLET.repeat(8))
+    expect(passwordField().opts.set).toBe(true)
+    expect(window.__test.lastSent['wifi.password']).toBe(BULLET.repeat(8))
+  })
+
+  it('Keep mine resends a typed draft and Apply server discards it', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    input.value = 'typeddraft'
+    window.__test.sent = []
+    pushSettings({ wifi: { password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }] } })
+    var cells = document.getElementById('server-dialog').querySelectorAll('tbody tr td')
+    expect(cells[0].textContent).toBe('Password')
+    expect(cells[1].textContent).toBe(BULLET.repeat(8))
+    expect(cells[2].textContent).toBe(BULLET.repeat(8))
+    document.getElementById('server-keep').click()
+    var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+    expect(applies.length).toBe(1)
+    expect(applies[0].data.wifi.password[2].value).toBe('typeddraft')
+
+    reset()
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    input = passwordInput()
+    input.value = 'typeddraft'
+    window.__test.sent = []
+    pushSettings({ wifi: { password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }] } })
+    document.getElementById('server-apply').click()
+    expect(window.__test.sent.filter(function (m) { return m.action === 'apply' }).length).toBe(0)
+    expect(input.value).toBe('')
+    expect(passwordField().opts.set).toBe(false)
+  })
+})
+
+describe('password timeout recovery', function () {
+  function startTimeout() {
+    vi.useFakeTimers()
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    input.value = 'newsecret'
+    blur(input)
+    vi.advanceTimersByTime(5000)
+    window.__test.sent = []
+    return input
+  }
+
+  it('matching set intent adopts and clears the typed input without resending', function () {
+    try {
+      var input = startTimeout()
+      recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }],
+      } } })
+      expect(window.__test.sent.filter(function (m) { return m.action === 'apply' }).length).toBe(0)
+      expect(input.value).toBe(BULLET.repeat(8))
+      expect(passwordField().opts.set).toBe(true)
+      expect(window.__test.lastSent['wifi.password']).toBe(BULLET.repeat(8))
+      expect(window.__test.recovering).toEqual({})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('mismatched intent resends once and a second mismatch adopts the server state', function () {
+    try {
+      var input = startTimeout()
+      recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }],
+      } } })
+      var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+      expect(applies.length).toBe(1)
+      expect(applies[0].data.wifi.password[2].value).toBe('newsecret')
+      expect(window.__test.pending[applies[0].i].retried).toBe(true)
+      vi.advanceTimersByTime(5000)
+      window.__test.sent = []
+      recv({ type: 'settings', i: 4, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: false, attrs: { minlength: 8 } }],
+      } } })
+      expect(window.__test.sent.filter(function (m) { return m.action === 'apply' }).length).toBe(0)
+      expect(input.value).toBe('')
+      expect(passwordField().opts.set).toBe(false)
+      expect(window.__test.recovering).toEqual({})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('matching and mismatched clear intent recovery works with null intent', function () {
+    try {
+      vi.useFakeTimers()
+      settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+      connect()
+      document.getElementById('wifi.password-clear').click()
+      vi.advanceTimersByTime(5000)
+      expect(window.__test.recovering['wifi.password'].sent).toBeNull()
+      window.__test.sent = []
+      recv({ type: 'settings', i: 2, _meta: {}, data: { wifi: {
+        password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }],
+      } } })
+      var applies = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+      expect(applies.length).toBe(1)
+      expect(applies[0].data.wifi.password[2].value).toBeNull()
+      recv({ type: 'ack', i: 3, d: { 'wifi.password': false } })
+      expect(passwordInput().value).toBe('')
+      expect(passwordField().opts.set).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushQueued never emits the mask sentinel or the old secret after Clear', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    var input = passwordInput()
+    input.value = 'oldsecret'
+    blur(input)
+    document.getElementById('wifi.password-clear').click()
+    recv({ type: 'ack', i: 1, d: { 'wifi.password': true } })
+    recv({ type: 'ack', i: 2, d: { 'wifi.password': false } })
+    var values = window.__test.sent.filter(function (m) { return m.action === 'apply' })
+      .map(function (m) { return m.data.wifi.password[2].value })
+    expect(values).toEqual(['oldsecret', null])
+    expect(values).not.toContain(BULLET.repeat(8))
   })
 })

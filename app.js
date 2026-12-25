@@ -30,6 +30,8 @@ var parasol = (function () {
   var inFlight = {};
   var nextId = 1;
   var pending = {};
+  var clearPending = {};
+  var saveWait = false;
   var buttonPending = {};
   var buttonQueue = [];
   var ackTimeout = 5000;
@@ -139,6 +141,7 @@ var parasol = (function () {
           field.opts.set = field.opts.set === true;
           field.opts.value = passwordWireValue(field, field.opts);
           el.value = field.opts.value;
+          syncClearButton(field, el);
         } else if (field.type === 'checkbox') {
           if (fopts.value === null) {
             el.checked = false;
@@ -257,6 +260,85 @@ var parasol = (function () {
     opts.value = passwordWireValue(field, opts);
   }
 
+  /** True when value is the untouched stored-password sentinel. */
+  function passwordUntouched(field, value) {
+    return !!field && field.type === 'password' && field.opts &&
+      field.opts.set === true && value === passwordMask(field);
+  }
+
+  /** True when key identifies a password field. */
+  function isPasswordKey(key) {
+    var p = key.split('.');
+    var f = findField(p[0], p[1]);
+    return !!(f && f.type === 'password');
+  }
+
+  /** True while any password apply is queued, in flight, or recovering. */
+  function hasPendingPassword() {
+    for (var k in clearPending) { if (clearPending[k] && isPasswordKey(k)) return true; }
+    for (var k in inFlight) { if (inFlight[k] && isPasswordKey(k)) return true; }
+    for (var k in recovering) { if (recovering[k] && isPasswordKey(k)) return true; }
+    return false;
+  }
+
+  /** Toggle the Clear button inside a password input's role=group row. */
+  function syncClearButton(field, el) {
+    if (!field || field.type !== 'password' || !el) return;
+    var row = el.parentNode;
+    if (!row || row.getAttribute('role') !== 'group') return;
+    var btn = row.querySelector('button');
+    var show = !el.disabled && field.opts && field.opts.set === true &&
+      field.opts.clearable !== false;
+    if (show && !btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = el.name + '-clear';
+      btn.className = 'secondary outline';
+      btn.textContent = 'Clear';
+      btn.addEventListener('pointerdown', preventDefault);
+      btn.addEventListener('mousedown', preventDefault);
+      btn.addEventListener('click', function () { clearPassword(el.name); });
+      row.appendChild(btn);
+    } else if (!show && btn) row.removeChild(btn);
+  }
+  function preventDefault(ev) { ev.preventDefault(); }
+
+  /** Queue or send an explicit null clear for a password field. */
+  function clearPassword(key) {
+    var p = key.split('.');
+    var field = findField(p[0], p[1]);
+    if (!field || field.type !== 'password' || !field.opts ||
+        field.opts.set !== true || field.opts.clearable === false) return;
+    var el = configForm.querySelector('[name="' + key + '"]');
+    if (el) el.value = field.opts.value;
+    if (clearPending[key] || passwordClearing(key)) return;
+    if (inFlight[key] || recovering[key]) { clearPending[key] = true; return; }
+    sendToServer(key, null);
+  }
+
+  /** True when the unsettled password intent for key is already clear. */
+  function passwordClearing(key) {
+    if (recovering[key] && recovering[key].sent === null) return true;
+    for (var id in pending) {
+      var s = pending[id].sent;
+      if (s && Object.prototype.hasOwnProperty.call(s, key) && s[key] === null) return true;
+    }
+    return false;
+  }
+
+  /** Send queued Clears whose earlier password work settled, then resume Save. */
+  function advancePassword() {
+    for (var key in clearPending) {
+      if (!clearPending[key] || inFlight[key] || recovering[key]) continue;
+      delete clearPending[key];
+      sendToServer(key, null);
+    }
+    if (saveWait && !hasPendingPassword()) {
+      saveWait = false;
+      handleSaveApply(true);
+    }
+  }
+
   /** Find the field definition for a form element name. */
   function fieldForElement(el) {
     if (!el || !el.name) return null;
@@ -272,8 +354,7 @@ var parasol = (function () {
   /** True when a control is valid, ignoring HTML constraints on an untouched password sentinel. */
   function fieldValid(el, field) {
     if (!field) field = fieldForElement(el);
-    if (field && field.type === 'password' && field.opts && field.opts.set === true &&
-        el.value === passwordMask(field)) return true;
+    if (passwordUntouched(field, el.value)) return true;
     return el.checkValidity();
   }
 
@@ -896,6 +977,8 @@ var parasol = (function () {
    */
   function processSettings(data, dirtyFlag) {
     dirty = dirtyFlag === true;
+    clearPending = {};
+    saveWait = false;
     var grps = [];
     for (var key in data) {
       if (key[0] === '_') continue;
@@ -1029,6 +1112,8 @@ var parasol = (function () {
       // Clear the stale correlation state first: updateAV() skips in-flight
       // keys, so a key that was pending at disconnect would otherwise keep
       // its pre-disconnect AV.
+      clearPending = {};
+      saveWait = false;
       for (var sk in inFlight) { inFlight[sk] = false; }
       for (var sk in lastSent) { lastSent[sk] = undefined; }
       updateAV(data);
@@ -1080,6 +1165,7 @@ var parasol = (function () {
       if (rv === undefined) { if (isReply) delete recovering[rk]; continue; }
       resolveRecovering(rk, rv);
     }
+    advancePassword();
     maybeSync();
 
     syncFileLabels(data);
@@ -1312,9 +1398,8 @@ var parasol = (function () {
       if (inFlight[key]) continue;
       var p = key.split('.');
       var field = findField(p[0], p[1]);
+      if (field && field.type === 'password') continue;
       var fv = readFormValue(p);
-      if (field && field.type === 'password' && field.opts && field.opts.set === true &&
-          fv === passwordMask(field)) continue;
       if (fv !== undefined && String(fv) !== String(lastSent[key])) {
         sendToServer(key, fv);
       }
@@ -1325,6 +1410,8 @@ var parasol = (function () {
   function resetCorrelation() {
     for (var k in pending) clearTimeout(pending[k].timer);
     pending = {};
+    clearPending = {};
+    saveWait = false;
     buttonPending = {};
     buttonQueue = [];
     nextId = 1;
@@ -1348,6 +1435,7 @@ var parasol = (function () {
       lastSent[key] = avOf(key);
       recovering[key] = { sent: batch.sent[key], retried: batch.retried };
     }
+    advancePassword();
     maybeSync();
     flushButtonQueue();
   }
@@ -1372,6 +1460,8 @@ var parasol = (function () {
     syncId = 0;
     syncTimer = null;
     recovering = {};
+    if (saveWait) saveWait = false;
+    advancePassword();
     flushButtonQueue();
   }
 
@@ -1389,25 +1479,18 @@ var parasol = (function () {
       f.opts.set = av === passwordMask(f);
       f.opts.value = passwordWireValue(f, f.opts);
       lastSent[key] = f.opts.value;
-      var cur = readFormValue(p);
-      var same = r.sent === null ? cur === '' : String(cur) === String(r.sent);
-      if (!same) {
-        var untouched = f.opts.set === true && cur === passwordMask(f);
-        delete recovering[key];
-        if (cur !== undefined && !untouched && String(cur) !== String(f.opts.value))
-          sendToServer(key, cur);
-        return;
-      }
-      var sentSet = r.sent === null ? false : (r.sent ? true : null);
-      if (sentSet === f.opts.set ||
-          (sentSet === null && String(av) === String(r.sent))) {
-        delete recovering[key];
+      var clearQueued = clearPending[key];
+      var intent = r.sent === null ? false : (r.sent ? true : null);
+      delete recovering[key];
+      if (clearQueued || intent === null || intent === f.opts.set) {
         populateFromGroups([{ id: p[0], fields: [f] }]);
         return;
       }
-      delete recovering[key];
-      if (!r.retried) sendToServer(key, r.sent, true);
-      else writeBack(key, r.sent, f.opts.value);
+      if (!r.retried) {
+        sendToServer(key, r.sent, true);
+        return;
+      }
+      populateFromGroups([{ id: p[0], fields: [f] }]);
       return;
     }
     if (f) f.opts.value = av;
@@ -1440,12 +1523,15 @@ var parasol = (function () {
       var key = batch.keys[i];
       inFlight[key] = false;
       delete recovering[key];
-      lastSent[key] = avOf(key);
       var sf = findField.apply(null, key.split('.'));
-      if (sf && sf.type === 'password')
-        writeBack(key, batch.sent && batch.sent[key], lastSent[key]);
+      if (sf && sf.type === 'password') {
+        var sent = batch.sent && batch.sent[key];
+        writeBack(key, sent, sent === null ? false : sent ? true : avOf(key));
+      }
+      lastSent[key] = avOf(key);
     }
     flushQueued();
+    advancePassword();
     maybeSync();
     flushButtonQueue();
   }
@@ -1465,6 +1551,7 @@ var parasol = (function () {
         lastSent[key] = avOf(key);
         writeBack(key, batch.sent[key], lastSent[key]);
         showError('Rejected: ' + labelOf(key));
+        if (isPwd && saveWait) saveWait = false;
       } else if (msg.d && key in msg.d) {
         var decided = isPwd ? passwordDecidedValue(field, msg.d[key]) : msg.d[key];
         lastSent[key] = decided;
@@ -1479,6 +1566,7 @@ var parasol = (function () {
     flushQueued();
     setBaseline();
     updateUI();
+    advancePassword();
     maybeSync();
     flushButtonQueue();
   }
@@ -1506,8 +1594,7 @@ var parasol = (function () {
     var parts = key.split('.');
     var field = findField(parts[0], parts[1]);
     if (!field) return;                       // before any bookkeeping
-    if (field.type === 'password' && field.opts && field.opts.set === true &&
-        value === passwordMask(field)) return;
+    if (passwordUntouched(field, value)) return;
     if (field.type === 'password') {
       if (!field.opts) field.opts = {};
       lastSent[key] = passwordWireValue(field, field.opts);
@@ -1535,8 +1622,8 @@ var parasol = (function () {
     if (inFlight[key]) return;
     var p = key.split('.');
     var field = findField(p[0], p[1]);
-    if (field && field.type === 'password' && field.opts && field.opts.set === true &&
-        newValue === passwordMask(field)) return;
+    if (field && field.type === 'password' && clearPending[key]) return;
+    if (passwordUntouched(field, newValue)) return;
     var ls = lastSent[key];
     if (String(newValue) === String(ls)) return;
     sendToServer(key, newValue);
@@ -1640,8 +1727,15 @@ var parasol = (function () {
       var field = findField(parts[0], parts[1]);
       if (!field || field.type === 'file') continue;
       var kv = readFormValue(parts);
-      if (field.type === 'password' && field.opts && field.opts.set === true &&
-          kv === passwordMask(field)) continue;
+      if (field.type === 'password') {
+        if (passwordUntouched(field, kv) || kv === passwordMask(field) || kv === '') {
+          populateFromGroups([{ id: parts[0], fields: [field] }]);
+          lastSent[row.key] = field.opts.value;
+          continue;
+        }
+        sendToServer(row.key, kv);
+        continue;
+      }
       sendToServer(row.key, kv);
     }
     finishServerDialog();
@@ -1657,12 +1751,13 @@ var parasol = (function () {
   }
 
   /** Handle the Save button click: POST pending changes to /api/settings/save. */
-  function handleSaveApply() {
+  function handleSaveApply(bypass) {
     if (serverDialog.open) return;
+    if (hasPendingPassword()) { saveWait = true; return; }
     var changes = getPending();
     var count = 0;
     for (var k in changes) count++;
-    if (count === 0 && !dirty) return;
+    if (count === 0 && !dirty && !bypass) return;
     var body = count > 0 ? buildPatch(changes) : buildPatch(serialize());
     btnSaveApply.setAttribute('aria-busy', 'true');
     postJSON('/api/settings/save', body).then(function (ok) {
@@ -1913,7 +2008,7 @@ var parasol = (function () {
     if (el.type === 'password' && !el._parasolFocus) {
       el._parasolFocus = true;
       el.addEventListener('focus', function () {
-        if (field && field.opts && field.opts.set === true && el.value === passwordMask(field)) el.select();
+        if (passwordUntouched(field, el.value)) el.select();
       });
     }
     var handler = function () {
@@ -1922,8 +2017,7 @@ var parasol = (function () {
       if (valid && el.indeterminate && el.required) valid = false;
       el.setAttribute('aria-invalid', valid ? 'false' : 'true');
       if (!valid) { var d = el.closest('details'); if (d) d.open = true; updateUI(); return; }
-      if (field && field.type === 'password' && field.opts && field.opts.set === true &&
-          el.value === passwordMask(field)) { updateUI(); return; }
+      if (passwordUntouched(field, el.value)) { updateUI(); return; }
       var val = readFormValue(parts);
       onUserInput(key, val);
       updateUI();
@@ -2334,7 +2428,15 @@ var parasol = (function () {
     labelEl.setAttribute('for', input.id);
     var container = document.createElement('div');
     container.appendChild(labelEl);
-    container.appendChild(input);
+    if (type === 'password' && !isStatus) {
+      var row = document.createElement('div');
+      row.setAttribute('role', 'group');
+      row.appendChild(input);
+      container.appendChild(row);
+      syncClearButton(field, input);
+    } else {
+      container.appendChild(input);
+    }
     addHelperText(container, input.id, opts.help, input);
     if (rangeOutput) {
       container.appendChild(rangeOutput);
@@ -2377,6 +2479,8 @@ var parasol = (function () {
     Object.defineProperty(window.__test, 'inFlight', { get: function () { return inFlight; }, set: function (v) { inFlight = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'lastSent', { get: function () { return lastSent; }, set: function (v) { lastSent = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'pending', { get: function () { return pending; }, set: function (v) { pending = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'clearPending', { get: function () { return clearPending; }, set: function (v) { clearPending = v; }, enumerable: true, configurable: true });
+    Object.defineProperty(window.__test, 'saveWait', { get: function () { return saveWait; }, set: function (v) { saveWait = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'buttonPending', { get: function () { return buttonPending; }, set: function (v) { buttonPending = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'buttonQueue', { get: function () { return buttonQueue; }, set: function (v) { buttonQueue = v; }, enumerable: true, configurable: true });
     Object.defineProperty(window.__test, 'flushButtonQueue', { value: flushButtonQueue, enumerable: true, configurable: true });
@@ -2426,6 +2530,7 @@ var parasol = (function () {
       passwordMask: passwordMask,
       passwordWireValue: passwordWireValue,
       passwordDecidedValue: passwordDecidedValue,
+      hasPendingPassword: hasPendingPassword,
       fieldValid: fieldValid,
       formValid: formValid,
       applyOptionsPatch: applyOptionsPatch,
