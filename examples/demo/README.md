@@ -86,27 +86,32 @@ network.
   `/notes.txt` untouched (one `Upload ABORT` on serial).
 - **Wi-Fi (optional):** enter a 2.4 GHz SSID and a WPA2 password (8–63
   characters), or press **Scan** to fill the SSID suggestions from nearby
-  networks; manual entry remains available for hidden networks. Scan shows
-  `Scanning…`, then `Try again in 3 s` through `1 s`, disabling Join during the
-  scan and cooldown. **Save** persists the credentials only. **Join** uses the
-  current applied SSID/password whether or not they were saved, shows
-  `Joining…`, and counts down 5…1 seconds; `loop()` then joins. The page may
-  briefly drop when the AP follows the STA channel and reconnects automatically.
-  On success Wi-Fi says Connected and Home IP appears. An authentication
-  failure (commonly a wrong password) retries three times, 10 seconds apart,
-  then shows `Failed: authentication` and a
+  networks; manual entry remains available for hidden networks. The password
+  field is write-only: a stored password shows eight bullets (`••••••••`) and a
+  **Clear** button; type a new password to replace it, or press **Clear** to
+  remove it. Empty or omitted password input keeps the current secret; Clear
+  applies immediately and Save commits the removal to NVS. The real secret is
+  kept in the Parasol store and RAM/NVS, never sent back to the browser, logged,
+  or echoed on serial. Scan shows `Scanning…`, then `Try again in 3 s` through
+  `1 s`, disabling Join during the scan and cooldown. **Save** persists the
+  credentials only. **Join** uses the current applied SSID/password whether or
+  not they were saved, shows `Joining…`, and counts down 5…1 seconds; `loop()`
+  then joins. The page may briefly drop when the AP follows the STA channel and
+  reconnects automatically. On success Wi-Fi says Connected and Home IP
+  appears. An authentication failure (commonly a wrong password) retries three
+  times, 10 seconds apart, then shows `Failed: authentication` and a
   `Wi-Fi failed: authentication — check the password` warning while the
   management AP stays reachable. A scan with no results clears the
   suggestions and reports `No networks found`; a failed scan reports
   `Scan failed` and keeps the previous suggestions. Saving an empty SSID cancels
   active Wi-Fi work, clears the network and suggestions, and returns to Idle;
-  `forget` on serial does the same. After apply the password field shows
-  `********`; the real value is never shown again, logged, or broadcast. The
-  SSID suggestions use Parasol's built-in accessible suggestion list, so they
-  work in all major browsers; manual entry remains available.
+  `forget` on serial does the same. The SSID suggestions use Parasol's built-in
+  accessible suggestion list, so they work in all major browsers; manual entry
+  remains available.
 - **Serial:** `help`, `text <line>` (writes `/notes.txt`, pushes the new value;
   apply it in the dialog), `msg <info|warning|error> <text>`, `status` (settings
-  and status values, including Owner fields; password masked), `ap`, `forget`,
+  and status values, including Owner fields; the Wi-Fi password is shown only
+  as `set`/`unset`, never its value), `ap`, `forget`,
   `scan` (uses the same asynchronous scan state; prints `Scan busy` if Wi-Fi
   work is active; the AP may blip), and `stop` (test hook: calls `prsl_stop()`,
   aborts an upload once, then reboots after 2 seconds).
@@ -124,9 +129,10 @@ network.
 
 ## What Save means
 
-Field edits apply live on blur/change (the password is captured then masked,
-but not persisted). Save persists settings to NVS and writes `/notes.txt` to
-LittleFS, then clears the dirty flag; Save alone never starts a Wi-Fi join.
+Field edits apply live on blur/change (a password replacement or Clear updates
+the write-only store, but is not persisted until Save). Save persists settings
+to NVS and writes `/notes.txt` to LittleFS, then clears the dirty flag; Save
+alone never starts a Wi-Fi join.
 Join starts a connection with the current applied SSID/password, saved or not,
 and does not save or clear dirty state. An applied value is lost on reboot if
 not saved. If the server changes a field, the browser opens the `Field | Yours |
@@ -152,8 +158,10 @@ is [`docs/release/0.11-hardware.md`](../../docs/release/0.11-hardware.md).
 - [ ] (Wi-Fi) Authentication failure ends in `Failed: authentication` plus
       warning; AP stays reachable. Reset/reboot and an empty-SSID Save cancel scan/join and restore
       the buttons and suggestions.
-- [ ] Password shows `********` after apply; serial never shows it; a second
-      browser sees only the mask.
+- [ ] Password shows eight bullets after set and a Clear button; typing
+      replaces it and Clear removes it. Serial output (`status`, logs) never
+      contains the Wi-Fi password, and a second browser sees only the set
+      state; Clear + Save stays cleared after Reset and Reboot.
 - [ ] Upload `.txt`: same-tab applies silently and Save stays available; another
       tab gets the dialog; Apply server loads, Keep mine discards; Save writes,
       Reset undoes, Reboot persists.
@@ -235,8 +243,10 @@ commented header explaining its role.
 
 Layer 1: the management AP uses WPA2 with a random per-device passphrase, so
 radio-range outsiders cannot join the AP or read its traffic. Layer 2: the real
-Wi-Fi password crosses the wire once on blur, is held in a static buffer, shown
-as `********`, written to NVS only on Save, and never logged or rebroadcast.
+Wi-Fi password crosses the wire once on set/clear, is held in a static buffer
+and the write-only Parasol store, shown as bullets with a Clear control rather
+than read back, written or erased in NVS only on Save, and never logged or
+echoed on serial.
 
 Residual risks: HTTP is plaintext (a LAN peer who knows the home WPA2 key or an
 on-path attacker can read the one password submission), TLS is not available on

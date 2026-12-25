@@ -19,7 +19,6 @@
 #define AP_PREFIX              "parasol-wifi-"
 #define NVS_NS                 "parasol-wifi"
 #define NVS_KEY_AP             "ap_pass"
-#define PASSWORD_MASK          "********"
 
 #define SSID_MAX               32
 #define PASS_MIN               8
@@ -39,7 +38,7 @@ static char g_get_ssid_buf[SSID_MAX + 1];
 static char g_ap_ssid[SSID_MAX + 1];
 static char g_ap_pass[20];
 
-/* g_pass is the real secret in RAM; the field store only sees PASSWORD_MASK. */
+/* g_pass is the real secret in RAM; the field store holds the same secret. */
 static char g_pass[PASS_MAX + 1];
 static char g_join_ssid[SSID_MAX + 1];
 static char g_join_pass[PASS_MAX + 1];
@@ -132,7 +131,7 @@ static const char *get_ssid(void) {
 }
 
 static const char *get_password(void) {
-    return g_pass_set ? PASSWORD_MASK : "";
+    return g_pass_set ? g_pass : "";
 }
 
 static void init_ap_credentials(void) {
@@ -174,15 +173,21 @@ static esp_err_t on_wifi_set(const char *group_id, const char *key,
         return ESP_OK;
     }
     if (!strcmp(key, "password")) {
-        const char *raw = (v->kind == PRSL_VAL_STRING && v->u.str) ? v->u.str : "";
-        bool mask = raw[0] != '\0';
-        for (const char *p = raw; *p; p++) {
-            if (*p != '*') mask = false;
-        }
-        if (!raw[0] || mask) {
-            prsl_set_str("wifi.password", g_pass_set ? PASSWORD_MASK : "");
+        if (v->kind == PRSL_VAL_NULL) {
+            bool changed = g_pass_set;
+            g_pass[0] = '\0';
+            g_pass_set = false;
+            if (changed) {
+                g_pass_pending = true;
+                prsl_set_dirty(true);
+            }
+            prsl_set_str("wifi.password", "");
             return ESP_OK;
         }
+        if (v->kind != PRSL_VAL_STRING || !v->u.str)
+            return ESP_ERR_INVALID_ARG;
+        const char *raw = v->u.str;
+        if (!raw[0]) return ESP_OK;   /* keep: the library skips empty strings */
         size_t n = strlen(raw);
         if (n < PASS_MIN || n > PASS_MAX) return ESP_ERR_INVALID_ARG;
         bool changed = !g_pass_set || strcmp(g_pass, raw) != 0;
@@ -192,7 +197,7 @@ static esp_err_t on_wifi_set(const char *group_id, const char *key,
             g_pass_pending = true;
             prsl_set_dirty(true);
         }
-        prsl_set_str("wifi.password", PASSWORD_MASK);
+        prsl_set_str("wifi.password", g_pass);
         return ESP_OK;
     }
     return ESP_ERR_INVALID_ARG;
@@ -220,7 +225,7 @@ static void register_fields(void) {
     static const prsl_field_opts_t password_opts = {
         .on_get = get_password,
         .on_set = on_wifi_set,
-        .help   = "8–63 characters; sent once on blur, masked after; Save persists",
+        .help   = "8–63 characters; stored write-only; type to replace",
         .attrs  = "{'maxlength':64}",
     };
     prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
@@ -260,8 +265,14 @@ static esp_err_t on_save(void) {
         (void)nvs_erase_key(h, "password");
     } else {
         ok = nvs_set_str(h, "ssid", ssid) == ESP_OK && ok;
-        if (g_pass_pending)
-            ok = nvs_set_str(h, "password", g_pass) == ESP_OK && ok;
+        if (g_pass_pending) {
+            if (g_pass_set) {
+                if (nvs_set_str(h, "password", g_pass) != ESP_OK) ok = false;
+            } else {
+                esp_err_t e = nvs_erase_key(h, "password");
+                if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) ok = false;
+            }
+        }
     }
     esp_err_t commit = ok ? nvs_commit(h) : ESP_FAIL;
     nvs_close(h);

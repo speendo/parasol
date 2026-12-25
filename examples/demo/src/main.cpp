@@ -64,9 +64,9 @@
 #define NVS_NS                 "parasol-demo"
 #define NVS_KEY_AP             "ap_pass"
 
-/* Stored secrets are masked in the UI and on_gets; only the firmware keeps
- * the real Wi-Fi password in RAM until Save writes it to NVS. */
-#define PASSWORD_MASK          "********"
+/* The Wi-Fi password is write-only: the store keeps the real secret and
+ * serializes only its set state; firmware keeps a copy in RAM for joins and
+ * writes/erases the saved NVS copy on Save. */
 
 /* Note file and field limits. */
 #define NOTES_PATH             "/notes.txt"
@@ -156,9 +156,9 @@ static bool g_note_exists;
 static char g_ap_ssid[SSID_MAX + 1];
 static char g_ap_pass[20];
 
-/* Wi-Fi credentials. g_pass is the real secret held in RAM; the field store
- * only ever sees PASSWORD_MASK. g_pass_pending means "new password captured
- * on apply, not yet persisted by Save". */
+/* Wi-Fi credentials. g_pass is the real secret held in RAM and in the field
+ * store. g_pass_pending means "password set or cleared on apply, not yet
+ * persisted by Save". */
 static char g_pass[PASS_MAX + 1];
 static char g_saved_pass[PASS_MAX + 1];
 static char g_join_pass[PASS_MAX + 1];
@@ -330,7 +330,7 @@ static void register_fields(void) {
     static const prsl_field_opts_t password_opts = {
         .on_get = get_password,
         .on_set = on_wifi_set,
-        .help   = "8–63 characters; sent once on blur, masked after; Save persists",
+        .help   = "8–63 characters; stored write-only; type to replace",
         .attrs  = "{'maxlength':64}",
     };
     prsl_add_field(PRSL_PASSWORD, "wifi", "password", "Password", &password_opts);
@@ -534,8 +534,9 @@ static void register_fields(void) {
  * Reset to load persisted values into its store.
  *
  * THIS IMPLEMENTATION IS DEMO-SPECIFIC: reading from NVS/LittleFS, choosing
- * defaults, masking the password, and loading the sample note are choices made
- * by this project — Parasol does not require NVS or any particular storage.
+ * defaults, returning the real password secret, and loading the sample note
+ * are choices made by this project — Parasol does not require NVS or any
+ * particular storage.
  * To be compatible with Parasol, a getter must match prsl_get_cb_t:
  *
  *     const char *get_whatever(void);
@@ -547,10 +548,10 @@ static void register_fields(void) {
  * Most getters below call nvs_get_or(), which is OUR local helper — not an
  * ESP-IDF or Parasol API — defined in "DEMO INTERNALS — STORAGE AND SMALL
  * HELPERS" below. It wraps nvs_read() and falls back to a supplied default.
- * The password getter returns only the mask; /notes.txt contents are already
- * in g_saved_note. */
+ * The password getter returns the real secret (Parasol serializes only its
+ * set state); /notes.txt contents are already in g_saved_note. */
 static const char *get_ssid(void) { return nvs_get_or("ssid", ""); }
-static const char *get_password(void) { return g_pass_set ? PASSWORD_MASK : ""; }
+static const char *get_password(void) { return g_pass_set ? g_pass : ""; }
 static const char *get_output(void) { return nvs_get_or("output", "mono"); }
 static const char *get_color(void) { return nvs_get_or("color", DEF_COLOR); }
 static const char *get_mode(void) { return nvs_get_or("mode", "solid"); }
@@ -619,17 +620,22 @@ static esp_err_t on_wifi_set(const char *group_id, const char *key,
     }
 
     if (!strcmp(key, "password")) {
-        const char *raw = (v->kind == PRSL_VAL_STRING && v->u.str) ? v->u.str : "";
-
-        /* Empty or an all-asterisk mask means "leave the saved secret alone". */
-        bool mask = raw[0] != '\0';
-        for (const char *p = raw; *p; p++) {
-            if (*p != '*') mask = false;
-        }
-        if (!raw[0] || mask) {
-            prsl_set_str("wifi.password", g_pass_set ? PASSWORD_MASK : "");
+        /* Explicit null clears; the UI Clear button sends it. */
+        if (v->kind == PRSL_VAL_NULL) {
+            bool changed = g_pass_set;
+            g_pass[0] = '\0';
+            g_pass_set = false;
+            if (changed) {
+                g_pass_pending = true;
+                prsl_set_dirty(true);
+            }
+            prsl_set_str("wifi.password", "");
             return ESP_OK;
         }
+        if (v->kind != PRSL_VAL_STRING || !v->u.str)
+            return ESP_ERR_INVALID_ARG;
+        const char *raw = v->u.str;
+        if (!raw[0]) return ESP_OK;   /* keep: the library skips empty strings */
 
         /* WPA2 passphrases are 8-63 characters. A rejection here shows
          * "Rejected: Password" in the browser; log the reason on serial. */
@@ -639,13 +645,16 @@ static esp_err_t on_wifi_set(const char *group_id, const char *key,
             return ESP_ERR_INVALID_ARG;
         }
 
-        /* Capture the real secret in RAM, store only the mask, mark dirty.
-         * on_save writes g_pass to NVS only after the user commits. */
+        /* Keep the real secret in RAM and in the store; on_save writes or
+         * erases the NVS copy only after the user commits. */
+        bool changed = !g_pass_set || strcmp(g_pass, raw) != 0;
         snprintf(g_pass, sizeof g_pass, "%s", raw);
         g_pass_set = true;
-        g_pass_pending = true;
-        prsl_set_str("wifi.password", PASSWORD_MASK);
-        prsl_set_dirty(true);
+        if (changed) {
+            g_pass_pending = true;
+            prsl_set_dirty(true);
+        }
+        prsl_set_str("wifi.password", g_pass);
         return ESP_OK;
     }
 
@@ -1250,7 +1259,7 @@ static bool nvs_put_bool(nvs_handle_t h, const char *key, const char *path) {
 
 /* Local helper: persist every settings field (except /notes.txt, which lives
  * in LittleFS) in one NVS open/commit. clear_wifi removes the saved network;
- * the real Wi-Fi password is written only when on_set captured a new one. */
+ * the real Wi-Fi password is written or erased only when on_set changed it. */
 static bool nvs_save_all(bool clear_wifi) {
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
@@ -1265,8 +1274,14 @@ static bool nvs_save_all(bool clear_wifi) {
     } else {
         ok = nvs_put(h, "ssid", prsl_get("wifi.ssid")) && ok;
         if (g_pass_pending) {
-            if (nvs_set_str(h, "password", g_pass) == ESP_OK) wrote_pass = true;
-            else ok = false;
+            if (g_pass_set) {
+                if (nvs_set_str(h, "password", g_pass) == ESP_OK) wrote_pass = true;
+                else ok = false;
+            } else {
+                esp_err_t e = nvs_erase_key(h, "password");
+                if (e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND) wrote_pass = true;
+                else ok = false;
+            }
         }
     }
 
@@ -1971,11 +1986,11 @@ static void print_help(void) {
                    " | status | ap | forget | scan | stop");
 }
 
-/* Local helper: print current settings/status. Passwords are always masked;
- * note text is summarized by length to keep the console readable. */
+/* Local helper: print current settings/status. The Wi-Fi password prints only
+ * as set/unset (never the secret); note text is summarized by length. */
 static void print_status(void) {
     static const char *const paths[] = {
-        "wifi.ssid", "wifi.password", "led.output", "led.color", "led.mode",
+        "wifi.ssid", "led.output", "led.color", "led.mode",
         "file.notes", "owner.email", "owner.phone", "advanced.log_level",
         "advanced.manifest_url", "demo.level", "demo.text", "device.chip",
         "device.mac", "device.uptime", "device.heap", "device.ap_ip",
@@ -1993,6 +2008,8 @@ static void print_status(void) {
         const char *v = prsl_get(paths[i]);
         Serial.printf("%s=%s\n", paths[i], v ? v : "");
     }
+    const char *pw = prsl_get("wifi.password");
+    Serial.printf("wifi.password=%s\n", (pw && pw[0]) ? "set" : "unset");
     for (size_t i = 0; i < sizeof bools / sizeof bools[0]; i++) {
         bool b = false;
         prsl_get_bool(bools[i], &b);

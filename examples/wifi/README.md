@@ -37,7 +37,14 @@ Join that AP and open <http://192.168.4.1/>.
   `1 s`; Join is disabled during the scan and cooldown. The suggestion list
   filters as you type, supports keyboard and touch selection, and works in all
   major browsers. Manual SSID entry always works for hidden networks.
-- **Save** writes the SSID and password to NVS. It does not start a connection.
+- **Password** is write-only (8–63 characters). A stored password shows eight
+  bullets (`••••••••`) and a **Clear** button; type a new password to replace
+  it, or press **Clear** to remove it. Empty or omitted password input keeps the
+  current secret. Clear applies immediately and Save commits the removal to
+  NVS. The real secret is kept in the Parasol store and RAM/NVS, never sent
+  back to the browser, logged, or echoed on serial.
+- **Save** writes the SSID and password (or erases a cleared password) in NVS.
+  It does not start a connection.
 - **Join** uses the current applied SSID and password, whether or not they were
   saved, and starts one connection attempt. The button shows `Joining…` and Scan
   is disabled while joining. Press Join again after a failure.
@@ -50,8 +57,6 @@ Join that AP and open <http://192.168.4.1/>.
   suggestions. Every completed scan sends the options update before its
   completion message, even when the list is unchanged.
 - Saving an empty SSID clears saved credentials and disconnects the station.
-  After apply, the password field shows `********`; the real value is kept only
-  in RAM/NVS and is never logged or rebroadcast.
 
 The management AP stays available throughout. A join may briefly move the AP to
 the station's channel, so the browser page can drop and reconnect.
