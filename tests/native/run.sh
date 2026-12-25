@@ -34,6 +34,11 @@ gcc "${FLAGS[@]}" \
   "$ROOT/tests/native/test_prsl_msg.c" -o "/tmp/prsl_native_msg"
 echo "== msg =="; "/tmp/prsl_native_msg"
 
+# http: pure request guard helpers (content type, Origin, POST routes).
+gcc "${FLAGS[@]}" "$DEPS/unity.c" "$ROOT/tests/native/test_prsl_http.c" \
+  -o /tmp/prsl_native_http
+echo "== http =="; "/tmp/prsl_native_http"
+
 # session_cookie: secure example's pure cookie and Origin helpers.
 gcc "${FLAGS[@]}" -I"$ROOT/examples/secure" \
   "$DEPS/unity.c" "$ROOT/tests/native/test_session_cookie.c" \
