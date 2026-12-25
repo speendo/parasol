@@ -678,6 +678,18 @@ describe('password Save sequencing', function () {
     }
   })
 
+  it('Save button click with no pending changes and dirty false does not POST', function () {
+    settings({ wifi: { password: ['password', 'Password', { set: true, attrs: { minlength: 8 } }] } })
+    connect()
+    window.wireButtons()
+    var posts = setupSavePosts()
+    window.__test.dirty = false
+    document.getElementById('btn-save-apply').dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true })
+    )
+    expect(posts.length).toBe(0)
+  })
+
   it('aborts a deferred Save on terminal sync timeout', function () {
     vi.useFakeTimers()
     try {

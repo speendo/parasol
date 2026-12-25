@@ -1757,7 +1757,7 @@ var parasol = (function () {
     var changes = getPending();
     var count = 0;
     for (var k in changes) count++;
-    if (count === 0 && !dirty && !bypass) return;
+    if (count === 0 && !dirty && bypass !== true) return;
     var body = count > 0 ? buildPatch(changes) : buildPatch(serialize());
     btnSaveApply.setAttribute('aria-busy', 'true');
     postJSON('/api/settings/save', body).then(function (ok) {
