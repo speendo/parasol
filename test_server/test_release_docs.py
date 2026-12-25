@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,18 @@ def test_reference_docs_link_stability():
         text = (ROOT / name).read_text()
         assert "Stability" in text
         assert "README.md#stability" in text
+
+
+def test_active_release_links_match_library_version():
+    version = json.loads((ROOT / "library.json").read_text())["version"]
+    tag = f"v{version}"
+    files = [ROOT / "README.md"]
+    files += sorted((ROOT / "examples").rglob("README.md"))
+    files += sorted((ROOT / "examples").rglob("platformio.ini"))
+    for path in files:
+        text = path.read_text()
+        for found in re.findall(r"releases/download/(v\d+\.\d+\.\d+)/", text):
+            assert found == tag, (path.relative_to(ROOT), found, tag)
 
 
 def test_basic_example_ap_is_password_protected_and_documented():
