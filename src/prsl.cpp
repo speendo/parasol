@@ -7,6 +7,7 @@
 #include "prsl_upload.h"
 #include "prsl_state.h"
 #include "prsl_msg.h"
+#include "prsl_http.h"
 #include "ESPAsyncWebServer.h"
 #include <string.h>
 #include <stdio.h>
@@ -17,6 +18,7 @@
 static prsl_store_t g_store;
 static AsyncWebServer *g_server = NULL;
 static AsyncWebSocket *g_ws = NULL;
+static AsyncWebHandler *g_http_guard = NULL;
 static prsl_save_cb_t g_on_save = NULL;
 static prsl_reset_cb_t g_on_reset = NULL;
 static prsl_reboot_cb_t g_on_reboot = NULL;
@@ -329,6 +331,39 @@ static void on_upload_body(AsyncWebServerRequest *req, uint8_t *data,
 
 /* ── Lifecycle ───────────────────────────────────────────────── */
 
+/* Return 0 to pass the request through, or the HTTP status the guard must
+ * send. g_stopping is left to the route handlers so teardown still yields
+ * 503 Stopping. */
+static int guard_reject_status(AsyncWebServerRequest *req) {
+    if (g_stopping) return 0;
+    if (req->method() == HTTP_POST &&
+        prsl_post_requires_json(req->url().c_str()) &&
+        !prsl_json_content_type(req->header("Content-Type").c_str()))
+        return 415;
+    if (req->isWebSocketUpgrade() &&
+        req->url() == "/api/events" &&
+        !prsl_origin_matches(req->header("Origin").c_str(),
+                             req->host().c_str()))
+        return 403;
+    return 0;
+}
+
+/* Registered before every library route and before AsyncWebSocket, so a
+ * rejected POST never reaches a body callback and a foreign WS upgrade never
+ * reaches the WebSocket handler. */
+class PrslRequestGuard : public AsyncWebHandler {
+    bool canHandle(AsyncWebServerRequest *req) const override {
+        return guard_reject_status(req) != 0;
+    }
+    void handleRequest(AsyncWebServerRequest *req) override {
+        int status = guard_reject_status(req);
+        if (status == 415)
+            req->send(415, "text/plain", "Expected application/json");
+        else
+            req->send(403, "text/plain", "Forbidden origin");
+    }
+};
+
 esp_err_t prsl_init(AsyncWebServer *server, prsl_save_cb_t on_save,
                     prsl_reset_cb_t on_reset, prsl_reboot_cb_t on_reboot) {
     if (!server) return ESP_ERR_INVALID_ARG;
@@ -349,6 +384,10 @@ esp_err_t prsl_init(AsyncWebServer *server, prsl_save_cb_t on_save,
     memset(&g_upload, 0, sizeof(g_upload));
     g_upload_generation++;
     upload_flag_set(false);
+
+    g_http_guard = new PrslRequestGuard();
+    if (!g_http_guard) return ESP_ERR_NO_MEM;
+    server->addHandler(g_http_guard);
 
     for (size_t i = 0; i < prsl_assets_count; i++) {
         const prsl_asset_t *a = &prsl_assets[i];
@@ -778,6 +817,10 @@ esp_err_t prsl_stop(void) {
     if (g_upload_mutex) xSemaphoreGiveRecursive(g_upload_mutex);
 
     if (g_server) {
+        if (g_http_guard) {
+            g_server->removeHandler(g_http_guard);
+            g_http_guard = NULL;
+        }
         if (g_ws) {
             prsl_ws_close_all(g_ws);          /* snapshot ids; never iterate live list */
             g_server->removeHandler(g_ws);    /* server deletes g_ws */
