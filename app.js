@@ -137,9 +137,7 @@ var parasol = (function () {
         if (!el) continue;
         var fopts = field.opts || {};
         if (field.type === 'password') {
-          if (!field.opts) field.opts = fopts;
-          field.opts.set = field.opts.set === true;
-          field.opts.value = passwordWireValue(field, field.opts);
+          updatePasswordField(field, field.opts);
           el.value = field.opts.value;
           syncClearButton(field, el);
         } else if (field.type === 'checkbox') {
@@ -237,8 +235,7 @@ var parasol = (function () {
     var a = field && field.opts && field.opts.attrs;
     var n = a ? parseInt(a.minlength, 10) : NaN;
     if (!isFinite(n) || n <= 0) n = 8;
-    if (n > 256) n = 256;
-    return '\u2022'.repeat(n);
+    return '\u2022'.repeat(Math.min(n, 256));
   }
 
   /** Derive the display value for a password field from its set state. */
@@ -255,15 +252,14 @@ var parasol = (function () {
   function updatePasswordField(field, wireOpts) {
     var opts = field.opts || (field.opts = {});
     opts.set = !!(wireOpts && wireOpts.set === true);
-    if (wireOpts && Object.prototype.hasOwnProperty.call(wireOpts, 'clearable'))
-      opts.clearable = wireOpts.clearable;
+    if (wireOpts && 'clearable' in wireOpts) opts.clearable = wireOpts.clearable;
     opts.value = passwordWireValue(field, opts);
   }
 
   /** True when value is the untouched stored-password sentinel. */
   function passwordUntouched(field, value) {
-    return !!field && field.type === 'password' && field.opts &&
-      field.opts.set === true && value === passwordMask(field);
+    return !!(field && field.type === 'password' && field.opts &&
+      field.opts.set === true && value === passwordMask(field));
   }
 
   /** True when key identifies a password field. */
@@ -275,10 +271,15 @@ var parasol = (function () {
 
   /** True while any password apply is queued, in flight, or recovering. */
   function hasPendingPassword() {
-    for (var k in clearPending) { if (clearPending[k] && isPasswordKey(k)) return true; }
-    for (var k in inFlight) { if (inFlight[k] && isPasswordKey(k)) return true; }
-    for (var k in recovering) { if (recovering[k] && isPasswordKey(k)) return true; }
+    for (var k in clearPending) if (clearPending[k]) return true;
+    for (var k in inFlight) if (inFlight[k] && isPasswordKey(k)) return true;
+    for (var k in recovering) if (recovering[k] && isPasswordKey(k)) return true;
     return false;
+  }
+
+  /** Compute the wire value for a field entry's opts. */
+  function wireVal(field, opts) {
+    return opts && (field && field.type === 'password' ? passwordWireValue(field, opts) : opts.value);
   }
 
   /** Toggle the Clear button inside a password input's role=group row. */
@@ -295,9 +296,8 @@ var parasol = (function () {
       btn.id = el.name + '-clear';
       btn.className = 'secondary outline';
       btn.textContent = 'Clear';
-      btn.addEventListener('pointerdown', preventDefault);
-      btn.addEventListener('mousedown', preventDefault);
-      btn.addEventListener('click', function () { clearPassword(el.name); });
+      btn.onpointerdown = btn.onmousedown = preventDefault;
+      btn.onclick = function () { clearPassword(el.name); };
       row.appendChild(btn);
     } else if (!show && btn) row.removeChild(btn);
   }
@@ -312,8 +312,8 @@ var parasol = (function () {
     var el = configForm.querySelector('[name="' + key + '"]');
     if (el) el.value = field.opts.value;
     if (clearPending[key] || passwordClearing(key)) return;
-    if (inFlight[key] || recovering[key]) { clearPending[key] = true; return; }
-    sendToServer(key, null);
+    if (inFlight[key] || recovering[key]) clearPending[key] = true;
+    else sendToServer(key, null);
   }
 
   /** True when the unsettled password intent for key is already clear. */
@@ -321,7 +321,7 @@ var parasol = (function () {
     if (recovering[key] && recovering[key].sent === null) return true;
     for (var id in pending) {
       var s = pending[id].sent;
-      if (s && Object.prototype.hasOwnProperty.call(s, key) && s[key] === null) return true;
+      if (s && s[key] === null) return true;
     }
     return false;
   }
@@ -329,9 +329,10 @@ var parasol = (function () {
   /** Send queued Clears whose earlier password work settled, then resume Save. */
   function advancePassword() {
     for (var key in clearPending) {
-      if (!clearPending[key] || inFlight[key] || recovering[key]) continue;
-      delete clearPending[key];
-      sendToServer(key, null);
+      if (clearPending[key] && !inFlight[key] && !recovering[key]) {
+        delete clearPending[key];
+        sendToServer(key, null);
+      }
     }
     if (saveWait && !hasPendingPassword()) {
       saveWait = false;
@@ -342,29 +343,26 @@ var parasol = (function () {
   /** Find the field definition for a form element name. */
   function fieldForElement(el) {
     if (!el || !el.name) return null;
-    var name = el.name;
-    if (name.indexOf('st-') === 0) {
-      var sp = name.slice(3).split('.');
+    var n = el.name;
+    if (n.indexOf('st-') === 0) {
+      var sp = n.slice(3).split('.');
       return findStatusField(sp[0], sp[1]);
     }
-    var p = name.split('.');
+    var p = n.split('.');
     return findField(p[0], p[1]);
   }
 
   /** True when a control is valid, ignoring HTML constraints on an untouched password sentinel. */
   function fieldValid(el, field) {
     if (!field) field = fieldForElement(el);
-    if (passwordUntouched(field, el.value)) return true;
-    return el.checkValidity();
+    return passwordUntouched(field, el.value) || el.checkValidity();
   }
 
   /** True when every named form control passes fieldValid. */
   function formValid() {
     var els = configForm.querySelectorAll('input, select, textarea');
-    for (var i = 0; i < els.length; i++) {
-      if (!els[i].name) continue;
-      if (!fieldValid(els[i], fieldForElement(els[i]))) return false;
-    }
+    for (var i = 0; i < els.length; i++)
+      if (els[i].name && !fieldValid(els[i], fieldForElement(els[i]))) return false;
     return true;
   }
 
@@ -955,12 +953,7 @@ var parasol = (function () {
         buttons.push(button);
       } else {
         var field = {key: key, type: arr[0], label: arr[1], opts: arr[2]};
-        if (field.type === 'password') {
-          field.opts = field.opts || {};
-          delete field.opts.value;
-          field.opts.set = field.opts.set === true;
-          field.opts.value = passwordWireValue(field, field.opts);
-        }
+        if (field.type === 'password') updatePasswordField(field, field.opts);
         controls.push(field);
         fields.push(field);
       }
@@ -1155,12 +1148,8 @@ var parasol = (function () {
       if (inFlight[rk]) continue;
       var rp = rk.split('.');
       var rv = resolveNested(data, rp);
-      if (rv !== undefined && rv instanceof Array && rv.length >= 3) {
-        var rf = findField(rp[0], rp[1]);
-        rv = rf && rf.type === 'password'
-          ? passwordWireValue(rf, rv[2])
-          : (rv[2] && rv[2].value);
-      }
+      if (rv !== undefined && rv instanceof Array && rv.length >= 3)
+        rv = wireVal(findField(rp[0], rp[1]), rv[2]);
       /* Only a sync reply may drop an omitted key; ordinary pushes keep recovery armed. */
       if (rv === undefined) { if (isReply) delete recovering[rk]; continue; }
       resolveRecovering(rk, rv);
@@ -1201,9 +1190,7 @@ var parasol = (function () {
         var fkey = grp.id + '.' + field.key;
         if (inFlight[fkey]) continue;     // value predates the pending batch
         if (recovering[fkey]) continue;   // resolved by the loop above
-        var newAV = field.type === 'password'
-          ? passwordWireValue(field, sField[2])
-          : sField[2].value;
+        var newAV = wireVal(field, sField[2]);
         var oldAV = field.opts.value;
         if (String(newAV) === String(oldAV)) continue;
         var fv = readFormValue([grp.id, field.key]);
@@ -1246,9 +1233,7 @@ var parasol = (function () {
       var sField = sGroup && sGroup[parts[1]];
       var serverVal;
       if (sField instanceof Array && sField.length >= 3 && sField[2]) {
-        serverVal = field.type === 'password'
-          ? passwordWireValue(field, sField[2])
-          : sField[2].value;
+        serverVal = wireVal(field, sField[2]);
       } else {
         serverVal = prevRows[key].server;
       }
