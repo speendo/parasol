@@ -19,7 +19,7 @@ typedef struct {
     const char *label;         /* points to flash string literal */
     prsl_type_t type;
     bool is_status;
-    bool clear_disabled;
+    bool clear_disabled;       /* PRSL_PASSWORD settings only */
     const char *help;          /* points to flash string literal, or "" */
     const char *attrs;         /* points to flash string literal, or "" */
     prsl_set_cb_t on_set;
