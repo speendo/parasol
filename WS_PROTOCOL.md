@@ -36,6 +36,11 @@ for Save, Reset, Reboot, uploads, and button invocation.
   than silently losing messages (`setCloseClientOnQueueFull(true)`). The page
   reconnects with backoff so a stalled reader recovers instead of drifting
   stale.
+- **Origin check:** a handshake with a present `Origin` other than exact
+  `http://<Host>` or `https://<Host>` (case-insensitive, including a
+  non-default port in `Host`) is rejected with `403 Forbidden origin` before it
+  reaches the WebSocket handler. Missing `Origin` is allowed for non-browser
+  clients; `Origin: null` is rejected.
 
 ---
 
@@ -405,6 +410,15 @@ one-off actions, the browser uses HTTP:
 | `POST` | `/api/upload/<group>/<key>` | Preflight a file upload (advisory) | `{"name","size","type"}` JSON |
 | `PUT` | `/api/upload/<group>/<key>?name=…&type=…` | Stream a raw file body | binary, `Content-Type: application/octet-stream` |
 
+Every mutating JSON POST route (`/api/settings/save`,
+`/api/settings/reset`, `/api/system/reboot`, `/api/button`, and upload preflight
+`POST /api/upload/<group>/<key>`) requires `Content-Type: application/json`
+(media type match; parameters and case tolerated). Missing or other types
+return `415 Expected application/json` before the body is processed and leave
+state unchanged. `PUT /api/upload/...` still requires
+`application/octet-stream`. No CORS headers or `OPTIONS` handling are added, so
+cross-origin browser preflights fail.
+
 All endpoints return `text/plain` bodies. During `prsl_stop()` teardown, new
 requests receive `503 Stopping`. During an active upload, Save, Reset, Reboot,
 and another upload return `409 Upload in progress`.
@@ -412,10 +426,22 @@ and another upload return `409 Upload in progress`.
 These endpoints and the WebSocket are unauthenticated, and plain HTTP/WS is
 not encrypted. Write-only passwords keep secrets out of responses but still
 send a secret once on set/clear over the wire; use TLS or an application gate
-(see [`examples/secure`](examples/secure/README.md)). The 0.13 release also
-requires content-type and WebSocket `Origin` cross-origin hardening in the same
-release as write-only passwords, because write-only does not prevent foreign
-mutations or clears.
+(see [`examples/secure`](examples/secure/README.md)). The content-type and
+`Origin` checks are mitigations, not authentication: there is no auth or CORS
+read access, DNS rebinding remains possible if an attacker controls both
+`Origin` and `Host`, and a TLS/reverse proxy must preserve the external `Host`
+including a non-default port.
+
+Raw clients must send the JSON header and a matching/missing `Origin`. Without
+`-H 'Content-Type: application/json'` the curl call returns `415`; a mismatched
+WebSocket `Origin` returns `403`, while missing `Origin` is allowed for
+non-browser clients:
+
+```bash
+curl -i -X POST http://DEVICE/api/settings/reset \
+  -H 'Content-Type: application/json' -d '{}'
+websocat -H='Origin: http://DEVICE' ws://DEVICE/api/events
+```
 
 `POST /api/button` accepts a small JSON object with non-empty `group` and
 `key`. Responses are:

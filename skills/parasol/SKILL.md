@@ -280,8 +280,13 @@ Keep three layers distinct:
 - Write-only does not add TLS, authentication, or storage encryption: a secret
   still crosses plain HTTP on set/clear, NVS/RAM is not encrypted or zeroized
   when replaced, and recovery/sync can only confirm set/unset, not secret
-  equality. Never log or echo the stored password on serial or elsewhere. The
-  0.13 release also requires cross-origin hardening in the same release.
+  equality. Never log or echo the stored password on serial or elsewhere.
+- Cross-origin hardening is built in: mutating JSON POST routes require
+  `Content-Type: application/json` (`415` otherwise), no CORS/`OPTIONS` support
+  is added, and `/api/events` rejects a present foreign `Origin` with `403`
+  (missing `Origin` is allowed for non-browser clients; `Origin: null` is
+  rejected). These are mitigations, not auth: DNS rebinding remains possible
+  and a proxy must preserve the external `Host`.
 
 ## Buttons and asynchronous work
 

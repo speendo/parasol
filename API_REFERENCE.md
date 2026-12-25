@@ -115,7 +115,10 @@ or has already started.
 
 The HTTP routes wired by `prsl_init` are `/api/settings/save`,
 `/api/settings/reset`, `/api/system/reboot`, `/api/button`, and the upload
-endpoints. Details of their payloads are in [`WS_PROTOCOL.md`](WS_PROTOCOL.md).
+endpoints. Mutating POST routes require `Content-Type: application/json` and
+return `415` otherwise; `/api/events` WebSocket upgrades reject a foreign
+`Origin` with `403`. Details of their payloads and cross-origin limits are in
+[`WS_PROTOCOL.md`](WS_PROTOCOL.md).
 
 ### Reload persisted values
 
@@ -446,10 +449,20 @@ prsl_add_field(PRSL_PASSWORD, "wifi", "pass", "Password", &pass_opts);
 Write-only passwords do not make the API secure on their own: a secret still
 crosses the wire once on set/clear over plain HTTP, Parasol adds no TLS or
 authentication, storage in NVS/RAM is not encrypted or zeroized when replaced,
-and `clear_disabled` is only UI presentation. The 0.13 release also requires
-cross-origin content-type/Origin hardening because write-only fields prevent
-secret read-back but not foreign mutations/clears; ship both together. See
-[the behavior reference](docs/reference/behavior.md#passwords-and-security) and
+and `clear_disabled` is only UI presentation. Cross-origin hardening is built
+in: every mutating JSON POST route requires `Content-Type: application/json`
+(parameters and case tolerated; missing or other types return `415` with
+`Expected application/json` before the body is processed), no CORS headers or
+`OPTIONS` handling are added, and `/api/events` WebSocket upgrades reject a
+present `Origin` other than exact `http://<Host>` or `https://<Host>`
+(case-insensitive, including a non-default port) with `403 Forbidden origin`.
+Missing `Origin` is allowed for non-browser clients; `Origin: null` is
+rejected. These checks are mitigations, not authentication: there is no auth or
+CORS read access, DNS rebinding remains possible if an attacker controls both
+`Origin` and `Host`, and a TLS/reverse proxy must preserve the external `Host`
+including a non-default port. See
+[the behavior reference](docs/reference/behavior.md#passwords-and-security),
+[`WS_PROTOCOL.md`](WS_PROTOCOL.md#http-endpoints), and
 [the secure example](examples/secure/README.md).
 
 ### Simple fields

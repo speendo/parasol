@@ -79,13 +79,17 @@ and unsupported.
 Write-only passwords do not add TLS or authentication: a secret still crosses
 the wire once on set/clear over plain HTTP, NVS/RAM is not encrypted or
 zeroized when replaced, and recovery/ack confirms only set/unset state, not
-secret equality. See the security note in
-[`docs/guides/quick-start.md`](docs/guides/quick-start.md), the limits in
-[`docs/reference/behavior.md`](docs/reference/behavior.md#passwords-and-security),
-and [`examples/secure`](examples/secure/README.md). The 0.13 release also
-requires cross-origin content-type/Origin hardening in the same release,
-because write-only fields prevent secret read-back but not foreign mutations or
-clears.
+secret equality. Cross-origin hardening is built in: mutating JSON POST routes
+require `Content-Type: application/json` (`415` otherwise, before the body is
+processed), no CORS headers or `OPTIONS` handling are added, and `/api/events`
+WebSocket upgrades reject a present foreign `Origin` with `403` (missing
+`Origin` is allowed for non-browser clients; `Origin: null` is rejected).
+These are mitigations, not authentication; DNS rebinding remains possible when
+an attacker controls both `Origin` and `Host`, and a TLS/reverse proxy must
+preserve the external `Host` including a non-default port. See the security
+note in [`docs/guides/quick-start.md`](docs/guides/quick-start.md), the limits
+in [`docs/reference/behavior.md`](docs/reference/behavior.md#passwords-and-security),
+and [`examples/secure`](examples/secure/README.md).
 
 ## AI agent skill
 

@@ -120,10 +120,18 @@ set/clear over plain HTTP; Parasol adds no TLS and no authentication, so use
 TLS or a proxy and gate access in the application (see
 [`examples/secure`](../../examples/secure/README.md)). Device storage remains
 the application's responsibility: NVS and RAM are not encrypted, and freed
-secret memory is not zeroized. The 0.13 release also requires cross-origin
-content-type/Origin hardening in the same release, because write-only fields do
-not block foreign mutations or clears. See
-[`docs/guides/quick-start.md`](../guides/quick-start.md) for the security note.
+secret memory is not zeroized. Cross-origin hardening is built in: mutating
+JSON POST routes require `Content-Type: application/json` (`415` otherwise,
+before the body is processed), no CORS headers or `OPTIONS` handling are added,
+and `/api/events` WebSocket upgrades reject a present `Origin` other than
+exact `http://<Host>` or `https://<Host>` (case-insensitive, including a
+non-default port) with `403`; missing `Origin` is allowed for non-browser
+clients and `Origin: null` is rejected. These are mitigations, not
+authentication: there is no auth or CORS read access, DNS rebinding remains
+possible when an attacker controls both `Origin` and `Host`, and a
+TLS/reverse proxy must preserve the external `Host` including a non-default
+port. See [`docs/guides/quick-start.md`](../guides/quick-start.md) for the
+security note.
 
 ---
 
