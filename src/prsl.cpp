@@ -359,8 +359,10 @@ class PrslRequestGuard : public AsyncWebHandler {
         int status = guard_reject_status(req);
         if (status == 415)
             req->send(415, "text/plain", "Expected application/json");
-        else
+        else if (status == 403)
             req->send(403, "text/plain", "Forbidden origin");
+        else
+            req->send(503, "text/plain", "Stopping");
     }
 };
 

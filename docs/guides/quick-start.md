@@ -70,7 +70,7 @@ and begins serving.
 > secret still crosses the wire once on set/clear over plain HTTP, and
 > NVS/RAM storage is neither encrypted nor zeroized. Cross-origin hardening is
 > built in: mutating JSON POST routes require `Content-Type: application/json`
-> (`415` otherwise, before the body is processed), no CORS headers or
+> (`415` otherwise, before the body is parsed/applied), no CORS headers or
 > `OPTIONS` handling are added, and `/api/events` WebSocket upgrades reject a
 > present foreign `Origin` with `403` (missing `Origin` is allowed for
 > non-browser clients; `Origin: null` is rejected). These are mitigations, not

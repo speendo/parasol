@@ -414,7 +414,7 @@ Every mutating JSON POST route (`/api/settings/save`,
 `/api/settings/reset`, `/api/system/reboot`, `/api/button`, and upload preflight
 `POST /api/upload/<group>/<key>`) requires `Content-Type: application/json`
 (media type match; parameters and case tolerated). Missing or other types
-return `415 Expected application/json` before the body is processed and leave
+return `415 Expected application/json` before the body is parsed/applied and leave
 state unchanged. `PUT /api/upload/...` still requires
 `application/octet-stream`. No CORS headers or `OPTIONS` handling are added, so
 cross-origin browser preflights fail.

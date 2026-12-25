@@ -122,7 +122,7 @@ TLS or a proxy and gate access in the application (see
 the application's responsibility: NVS and RAM are not encrypted, and freed
 secret memory is not zeroized. Cross-origin hardening is built in: mutating
 JSON POST routes require `Content-Type: application/json` (`415` otherwise,
-before the body is processed), no CORS headers or `OPTIONS` handling are added,
+before the body is parsed/applied), no CORS headers or `OPTIONS` handling are added,
 and `/api/events` WebSocket upgrades reject a present `Origin` other than
 exact `http://<Host>` or `https://<Host>` (case-insensitive, including a
 non-default port) with `403`; missing `Origin` is allowed for non-browser

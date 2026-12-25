@@ -452,7 +452,7 @@ authentication, storage in NVS/RAM is not encrypted or zeroized when replaced,
 and `clear_disabled` is only UI presentation. Cross-origin hardening is built
 in: every mutating JSON POST route requires `Content-Type: application/json`
 (parameters and case tolerated; missing or other types return `415` with
-`Expected application/json` before the body is processed), no CORS headers or
+`Expected application/json` before the body is parsed/applied), no CORS headers or
 `OPTIONS` handling are added, and `/api/events` WebSocket upgrades reject a
 present `Origin` other than exact `http://<Host>` or `https://<Host>`
 (case-insensitive, including a non-default port) with `403 Forbidden origin`.

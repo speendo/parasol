@@ -81,7 +81,7 @@ the wire once on set/clear over plain HTTP, NVS/RAM is not encrypted or
 zeroized when replaced, and recovery/ack confirms only set/unset state, not
 secret equality. Cross-origin hardening is built in: mutating JSON POST routes
 require `Content-Type: application/json` (`415` otherwise, before the body is
-processed), no CORS headers or `OPTIONS` handling are added, and `/api/events`
+parsed/applied), no CORS headers or `OPTIONS` handling are added, and `/api/events`
 WebSocket upgrades reject a present foreign `Origin` with `403` (missing
 `Origin` is allowed for non-browser clients; `Origin: null` is rejected).
 These are mitigations, not authentication; DNS rebinding remains possible when

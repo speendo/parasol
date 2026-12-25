@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from test_server.main import app
+from test_server.main import app, _origin_matches
 
 client = TestClient(app)
 
@@ -84,7 +84,25 @@ def test_ws_rejects_foreign_and_null_origins():
 def test_ws_allows_missing_and_same_origin():
     with client.websocket_connect("/api/events") as ws:
         assert ws.receive_json()["type"] == "status"
-    with client.websocket_connect(
-        "/api/events", headers={"origin": "HTTP://TESTSERVER"}
-    ) as ws:
-        assert ws.receive_json()["type"] == "status"
+    for origin in ("HTTP://TESTSERVER", "https://testserver"):
+        with client.websocket_connect(
+            "/api/events", headers={"origin": origin}
+        ) as ws:
+            assert ws.receive_json()["type"] == "status"
+
+
+@pytest.mark.parametrize("origin, host, expected", [
+    (None, "dev.local", True),
+    ("", "dev.local", True),
+    ("null", "dev.local", False),
+    ("http://dev.local", None, False),
+    ("http://dev.local", "", False),
+    ("http://dev.local:8080", "dev.local", False),
+    ("http://dev.local:8080", "dev.local:8080", True),
+    ("http://dev.local/", "dev.local", False),
+    ("https://dev.local", "dev.local", True),
+    ("HTTPS://DEV.LOCAL", "dev.local", True),
+    ("ftp://dev.local", "dev.local", False),
+])
+def test_origin_matches_edge_cases(origin, host, expected):
+    assert _origin_matches(origin, host) is expected
