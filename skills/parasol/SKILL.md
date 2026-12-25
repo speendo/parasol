@@ -45,32 +45,14 @@ genuine requirement or conflicting project constraint is unresolved.
 
 ## Installing Parasol
 
-Resolve a concrete version tag before editing build files: use the version the
-user requested or the project already pins; otherwise pick a published release
-tag or ask which release to pin. Never install `main` or leave a placeholder.
-The example below pins `v0.12.0`; substitute the tag you resolved. When working
-in the Parasol repository, `library.json` gives the current version.
+Resolve a concrete published release tag before editing build files: use the
+version the user requested or the project already pins; otherwise pick the
+latest tagged release of `speendo/parasol` (check GitHub releases/tags, or ask
+if that is unavailable). Never install `main` or leave a placeholder.
 
-- **PlatformIO:** add the versioned release tarball (recommended) or git tag
-  to `lib_deps`, keeping only the maintained `esp32async/ESPAsyncWebServer`
-  fork alongside it:
-
-  ```ini
-  lib_deps =
-      esp32async/ESPAsyncWebServer@^3.12.0
-      https://github.com/speendo/parasol/releases/download/v0.12.0/parasol-v0.12.0.tar.gz
-  ```
-
-- **Arduino IDE:** install the maintained `esp32async/ESPAsyncWebServer` fork
-  and add Parasol as a library; `cJSON` comes from the Arduino-ESP32 core.
-  Follow the release README for current Arduino IDE limitations.
-- **ESP-IDF/CMake:** extract the same pinned release tarball (or clone the
-  tag) into a project-owned `components/parasol/`; provide
-  `esp32async/ESPAsyncWebServer` as a component. `CMakeLists.txt` already
-  declares `REQUIRES cJSON`, and `cmake/generate_assets.cmake` generates assets
-  in the build tree.
-
-Default committed assets work without generation.
+Install that pinned release using the project's build system by following
+`README.md` at that tag -> *Installing on ESP32* (PlatformIO, Arduino IDE, or
+ESP-IDF). Default committed assets work without generation.
 
 ## Consuming project vs maintaining Parasol
 

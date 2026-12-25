@@ -1,4 +1,3 @@
-import json
 import re
 from pathlib import Path
 
@@ -41,13 +40,16 @@ def test_skill_cpp_example_matches_compiled_smoke_fixture():
     assert fixture == match.group(1) + "\n"
 
 
-def test_skill_install_example_pins_current_library_version():
-    version = json.loads((ROOT / "library.json").read_text())["version"]
-    tag = f"v{version}"
+def test_skill_install_resolves_tag_from_tagged_readme():
     text = SKILL.read_text()
-    tags = set(re.findall(r"\bv\d+\.\d+\.\d+\b", text))
-    assert tags == {tag}
-    assert f"{tag}/parasol-{tag}.tar.gz" in text
+    assert not re.search(r"\bv\d+\.\d+\.\d+\b", text)
+    normalized = " ".join(text.split()).lower()
+    assert "speendo/parasol" in text
+    assert "readme.md" in normalized
+    assert "installing on esp32" in normalized
+    assert "resolve a concrete published release tag" in normalized
+    assert "never install `main`" in normalized
+    assert "placeholder" in normalized
 
 
 def test_skill_api_names_exist_in_installed_header():
