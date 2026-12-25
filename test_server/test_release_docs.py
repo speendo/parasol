@@ -15,9 +15,12 @@ def test_readme_has_stability_and_release_install_path():
     assert f"{tag}/parasol-{tag}.tar.gz" in text
     assert f"https://github.com/speendo/parasol.git#{tag}" in text
     assert "v0.9.0" not in text
-    assert "## Upgrading from 0.11" in text
+    assert "## Upgrading from 0.12" in text
+    assert "## Upgrading from 0.11" not in text
     assert "## Upgrading from 0.10" not in text
     assert "## Upgrading from 0.9" not in text
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    assert changelog.startswith(f"# Changelog\n\n## {version}\n")
     for link in (
         "docs/guides/quick-start.md",
         "docs/reference/behavior.md",

@@ -109,10 +109,10 @@ Add to `platformio.ini`:
 
 ```ini
 ; Tarball — clean, minimal (recommended):
-lib_deps = https://github.com/speendo/parasol/releases/download/v0.12.0/parasol-v0.12.0.tar.gz
+lib_deps = https://github.com/speendo/parasol/releases/download/v0.13.0/parasol-v0.13.0.tar.gz
 
 ; Git — full repo (for development):
-lib_deps = https://github.com/speendo/parasol.git#v0.12.0
+lib_deps = https://github.com/speendo/parasol.git#v0.13.0
 ```
 
 > **Arduino IDE:** install `ESPAsyncWebServer` (the `esp32async` fork) through
@@ -143,27 +143,30 @@ lib_deps = https://github.com/speendo/parasol.git#v0.12.0
 >
 > **Dependencies:** list only ESPAsyncWebServer (the actively maintained `esp32async` fork — me-no-dev's original is archived) in `lib_deps`. Do **not** list cJSON — it ships inside the Arduino-ESP32 core (ESP-IDF's `json` component; ESP-IDF CMake users get it via `REQUIRES cJSON`). A separately-installed cJSON package is both unnecessary and harmful: `DaveGamble/cJSON` is not on the PlatformIO registry (unresolvable), and republished copies bundle their own `test.c`/`fuzzing` `main()`s that break the final link. Do **not** list `AsyncTCP` explicitly — the fork resolves its transport transitively. If you pull the superseded `me-no-dev/ESPAsyncWebServer@^3.6` tree (which drags in RP2040 ports), add `lib_ignore = AsyncTCP_RP2040W` to keep the RP2040 transport out of an ESP32 build.
 
-## Upgrading from 0.11
+## Upgrading from 0.12
 
-- **API:** add server-owned buttons with `prsl_add_button` / `prsl_set_button`
-  and the `POST /api/button` route. Buttons never store values, do not
-  participate in Save/Reset/dirty/status, and are enforced on the device.
-- **Choices:** add initial options via `prsl_add_field_opts` and replace option
-  lists at runtime with `prsl_set_field_options` (select, radio, and editable
-  text suggestions). The library copies runtime option strings; callers can
-  release their buffers immediately.
-- **Wire additions (custom clients):** settings groups may now contain ordered
-  `["button", label, opts]` entries; buttons patch via `type:"button"` and
-  options via `type:"options"`. Custom clients must ignore button entries in
-  value handling. See [`WS_PROTOCOL.md`](WS_PROTOCOL.md) and
-  [`docs/reference/field-format.md`](docs/reference/field-format.md).
-- **Client:** replaceable options and the accessible suggestion combobox work
-  without browser-native datalist; deterministic gzip total is +804 bytes.
-- **Examples and docs:** new focused `examples/wifi` scan/Save/Join example,
-  demo parity for Wi-Fi buttons/suggestions, rewritten references and guides,
-  portable agent skill, and a self-describing release tarball. The example
-  firmware now starts async scans with `esp_wifi_scan_start()` and completes
-  them on `ARDUINO_EVENT_WIFI_SCAN_DONE`.
+- **BREAKING (wire) write-only passwords:** `PRSL_PASSWORD` field opts now
+  carry boolean `set` (plus `clearable: false` when `clear_disabled` is set)
+  and no `value`; settings, status, sync, and ack payloads never include the
+  secret. Apply/Save treat an omitted/missing/empty value as keep, a non-empty
+  string as set, and `null` as explicit clear (`PRSL_VAL_NULL` in `on_set`);
+  acks report boolean `set`. `clear_disabled` is presentation only. Firmware
+  must keep the library store synced with the real secret, must never log or
+  echo it, and a password equal to the exact rendered bullet mask is reserved.
+  See [password fields](API_REFERENCE.md#password-fields) and
+  [passwords and security](docs/reference/behavior.md#passwords-and-security).
+- **BREAKING (HTTP/WS) cross-origin hardening:** mutating JSON POST routes
+  (`/api/settings/save`, `/api/settings/reset`, `/api/system/reboot`,
+  `/api/button`, upload preflight) require `Content-Type: application/json`
+  and return `415` otherwise; no CORS headers or `OPTIONS` handling are added.
+  `/api/events` WebSocket upgrades reject a present foreign `Origin` with
+  `403` (missing `Origin` is allowed for non-browser clients; `Origin: null`
+  is rejected). Update custom clients and preserve the external `Host`
+  through any TLS/reverse proxy.
+- **Basic example / skill:** `examples/basic` now uses the AP password
+  `CHANGE-ME-AP` (replace it; the AP password must be at least 8 characters).
+  The agent skill resolves a published release tag and follows that tag's
+  `README.md` instead of embedding a pinned install recipe.
 - Older upgrade notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Troubleshooting

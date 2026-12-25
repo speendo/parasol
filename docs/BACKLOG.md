@@ -6,7 +6,7 @@ outstanding. Add items here instead of leaving them buried in prose.
 
 Legend: `[ ]` open · `[~]` in progress · `[x]` done · `[-]` dropped/superseded
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## 0.10 scope
 
@@ -143,18 +143,53 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
   `docs/release/0.12-hardware.md`; self-describing release package validated;
   client gzip +804 bytes within the 1,024-byte budget.
 
-## 0.13.0+ direction
+## 0.13.0 gates
 
-- GitHub landing page/positioning.
-- Keep PARASOL name; revisit/replace the outdated Pico.css word in the
-  expansion rather than renaming.
-- SVG parasol-mushroom logo with conducting traces.
-- Onboarding experiments (starter template, screenshots/GIF, example gallery,
-  versioned docs, migration guide).
-- PlatformIO Registry publishing/package verification, full Arduino IDE
-  recipe, expanded stability/semver essay.
-- Sticky top bar only if low-hanging; classic-ESP32 hardware session not
-  planned.
+- [x] **Write-only passwords.** `PRSL_PASSWORD` is write-only end to end
+  (settings/status/sync/ack `set`, keep/set/null apply and Save, boolean acks,
+  bullet sentinel, opt-out Clear, Clear/Save sequencing, example refactors,
+  docs, and tests). Spec:
+  `docs/superpowers/specs/2026-12-25-v0.13-release-design.md`; footprint:
+  `docs/release/0.13-footprint.md`.
+- [x] **Cross-origin hardening.** Mutating JSON POST routes require
+  `Content-Type: application/json` (`415` otherwise) and `/api/events` rejects
+  a present foreign `Origin` with `403`; no CORS/`OPTIONS`; tests and docs
+  updated; manual checklist recorded unrun in `docs/release/0.13-hardware.md`.
+- [x] **Skill install trim.** `skills/parasol/SKILL.md` resolves a published
+  release tag and follows that tag's `README.md`; no hardcoded tag or
+  per-platform recipe.
+- [x] **Basic example AP password and quick-start security note.**
+  `examples/basic` uses `CHANGE-ME-AP`; quick-start covers AP password, no
+  auth/plain HTTP, and `examples/secure`; PIO smoke compiles the example.
+- [x] **Release packaging and gates.** `library.json` 0.13.0, README install
+  URLs, CHANGELOG and upgrade notes, and full native/pytest/npm/PIO gates.
+  Hardware verification is not blocking; the tag/push remains a user decision.
+
+## 0.13.1 and 0.13.2 follow-ups
+
+### 0.13.1 distribution and docs follow-ups (patch)
+
+- [ ] PlatformIO Registry metadata/package verification and publishing prep
+  (account/publish action remains external).
+- [ ] Full Arduino IDE dependency/build recipe.
+- [ ] Expanded stability/semver essay.
+- [ ] Secure-example build recipe (L7) and proxy `Host`/`Origin` note (L9).
+- [ ] `Cache-Control: no-store` plus anti-framing headers (L2/L3) if small and
+  non-breaking.
+- [ ] Optional gate-order test (L6) if test infrastructure allows.
+
+### 0.13.2 onboarding and landing stretch (patch, only after core is green)
+
+- [ ] Landing page/positioning copy (no logo work).
+- [ ] Starter template.
+- [ ] Example gallery with screenshots/GIF.
+- [ ] Versioned docs and migration guide.
+
+Keep the PARASOL name; revisit/replace the outdated Pico.css word in the
+expansion rather than renaming. Logo/visual identity work, sticky top bar
+(only if low-hanging), and classic-ESP32 hardware session are not planned here;
+stretch items that add a library feature or wire change move to a minor
+release instead.
 
 ## Later (not scheduled)
 
