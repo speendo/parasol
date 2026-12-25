@@ -63,17 +63,6 @@ int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejectio
             cJSON *val = cJSON_IsObject(opts)
                 ? cJSON_GetObjectItem(opts, "value") : NULL;
 
-            prsl_val_t v;
-            if (val && cJSON_IsString(val)) {
-                v.kind = PRSL_VAL_STRING; v.u.str = val->valuestring;
-            } else if (val && cJSON_IsNumber(val)) {
-                v.kind = PRSL_VAL_NUMBER; v.u.num = cJSON_GetNumberValue(val);
-            } else if (val && cJSON_IsBool(val)) {
-                v.kind = PRSL_VAL_BOOL; v.u.b = cJSON_IsTrue(val) ? true : false;
-            } else {
-                v.kind = PRSL_VAL_NULL;
-            }
-
             prsl_field_t *f = prsl_store_find(store, group->string, field->string);
             if (f && f->type == PRSL_FILE) {
                 /* File values only change through the upload path. Skip
@@ -81,6 +70,7 @@ int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejectio
                  * body can never overwrite a file label. */
                 field = field->next; continue;
             }
+            prsl_val_t v;
             if (f && f->type == PRSL_PASSWORD) {
                 if (!val || (cJSON_IsString(val) && val->valuestring[0] == '\0')) {
                     /* Missing value or empty string: keep stored secret. */
@@ -98,6 +88,14 @@ int prsl_apply_body(cJSON *body, prsl_store_t *store, prsl_rejection_t *rejectio
                     stop = true;
                     break;
                 }
+            } else if (val && cJSON_IsString(val)) {
+                v.kind = PRSL_VAL_STRING; v.u.str = val->valuestring;
+            } else if (val && cJSON_IsNumber(val)) {
+                v.kind = PRSL_VAL_NUMBER; v.u.num = cJSON_GetNumberValue(val);
+            } else if (val && cJSON_IsBool(val)) {
+                v.kind = PRSL_VAL_BOOL; v.u.b = cJSON_IsTrue(val) ? true : false;
+            } else {
+                v.kind = PRSL_VAL_NULL;
             }
             if (f && f->on_set) {
                 esp_err_t ae = f->on_set(group->string, field->string, &v);

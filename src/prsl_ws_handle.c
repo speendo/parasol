@@ -11,8 +11,10 @@ static char *print_and_delete(cJSON *item) {
 }
 
 /* Ack "d": flat "group.key" -> value the store holds after the apply. Walks
- * the same shape prsl_apply_body() walked, so unknown keys are omitted and
- * file fields (skipped by the apply) still report their stored value. */
+ * the same shape prsl_apply_body() walked, so unknown keys are omitted,
+ * file fields (skipped by the apply) still report their stored value, and
+ * password fields report their boolean set state instead of the stored
+ * value. */
 static void add_applied_values(cJSON *d, cJSON *body, prsl_store_t *store) {
     cJSON *group = body->child;
     while (group) {
