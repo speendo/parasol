@@ -8,6 +8,7 @@ import pytest
 
 from test_server import demo_profile
 
+ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = demo_profile.SETTINGS
 STATUS = demo_profile.STATUS
 
@@ -752,8 +753,6 @@ def test_upload_save_reset_note():
 
     asyncio.run(run())
 
-
-ROOT = Path(__file__).resolve().parents[1]
 
 CHECK = (
     "from fastapi.testclient import TestClient\n"

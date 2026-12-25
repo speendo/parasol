@@ -411,7 +411,7 @@
         return {value: ""};
       }
       if (typeof value !== "string") return {value: pw, rejected: true};
-      if (value.length < 8 || value.length > 63) return {value: pw};
+      if (value.length < 8 || value.length > 63) return {value: pw, keep: true};
       password = value;
       return {value: value};
     }

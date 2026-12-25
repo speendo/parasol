@@ -442,6 +442,7 @@ test('mock mirrors keep/set/clear/reject password wire semantics', async ({ page
   await page.goto('/')
   await expect(page.locator('#config-form')).not.toHaveAttribute('aria-busy', 'true')
   const result = await page.evaluate(async () => {
+    window.PARASOL_DEMO_SCHEMA.settings.wifi.password[2].clearable = false
     function openSock() {
       return new Promise(function (resolve) {
         var ws = new WebSocket('ws://mock/api/events')
@@ -520,7 +521,7 @@ test('mock mirrors keep/set/clear/reject password wire semantics', async ({ page
     var afterSaveReject = latestPassword(sock)
 
     return {
-      initial: {set: initial.set, hasValue: hasValue(initial)},
+      initial: {set: initial.set, hasValue: hasValue(initial), clearable: initial.clearable},
       setAck: setAck.d['wifi.password'],
       setError: setAck.e['wifi.password'] || null,
       afterSet: {set: afterSet.set, hasValue: hasValue(afterSet)},
@@ -543,7 +544,7 @@ test('mock mirrors keep/set/clear/reject password wire semantics', async ({ page
     }
   })
   expect(result).toEqual({
-    initial: {set: false, hasValue: false},
+    initial: {set: false, hasValue: false, clearable: false},
     setAck: true,
     setError: null,
     afterSet: {set: true, hasValue: false},

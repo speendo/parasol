@@ -69,6 +69,10 @@ terminating proxy; physical access to flash reveals the stored secrets. See
 [`../secure`](../secure/README.md) for an application-level shared-password
 gate.
 
+**Verification:** serial output and logs must never contain the Wi-Fi password.
+This example has no serial command console or password echo path; keep that
+property when adapting it.
+
 ## Optional boot auto-join
 
 This example intentionally makes Join explicit. If your device should reconnect

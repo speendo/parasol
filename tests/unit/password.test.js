@@ -376,6 +376,7 @@ describe('password Clear control', function () {
     expect(btn.id).toBe('wifi.password-clear')
     expect(btn.type).toBe('button')
     expect(btn.textContent).toBe('Clear')
+    expect(btn.getAttribute('aria-label')).toBe('Clear Password')
     expect(btn.classList.contains('secondary')).toBe(true)
     expect(btn.classList.contains('outline')).toBe(true)
     expect(document.querySelector('label[for="wifi.password"]').textContent).toContain('Password')
@@ -388,6 +389,21 @@ describe('password Clear control', function () {
     settings({ wifi: { password: ['password', 'Password', { set: true, clearable: false }] } })
     expect(passwordInput().parentNode.querySelector('button')).toBeNull()
     expect(passwordField().opts.clearable).toBe(false)
+  })
+
+  it('tolerates malformed password opts without throwing', function () {
+    expect(function () {
+      settings({ wifi: { password: ['password', 'Password', 'malformed'] } })
+    }).not.toThrow()
+    expect(passwordInput().value).toBe('')
+    expect(passwordField().opts.set).toBe(false)
+
+    reset()
+    expect(function () {
+      settings({ wifi: { password: ['password', 'Password', null] } })
+    }).not.toThrow()
+    expect(passwordInput().value).toBe('')
+    expect(passwordField().opts.value).toBe('')
   })
 
   it('preserves clearable from wire and drops leaked wire values', function () {

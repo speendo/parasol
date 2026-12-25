@@ -250,9 +250,11 @@ var parasol = (function () {
 
   /** Apply write-only password opts (drop any wire value) to a field. */
   function updatePasswordField(field, wireOpts) {
-    var opts = field.opts || (field.opts = {});
-    opts.set = !!(wireOpts && wireOpts.set === true);
-    if (wireOpts && 'clearable' in wireOpts) opts.clearable = wireOpts.clearable;
+    if (!field.opts || typeof field.opts !== 'object') field.opts = {};
+    var opts = field.opts;
+    var w = wireOpts && typeof wireOpts === 'object' ? wireOpts : {};
+    opts.set = w.set === true;
+    if ('clearable' in w) opts.clearable = w.clearable;
     opts.value = passwordWireValue(field, opts);
   }
 
@@ -279,7 +281,9 @@ var parasol = (function () {
 
   /** Compute the wire value for a field entry's opts. */
   function wireVal(field, opts) {
-    return opts && (field && field.type === 'password' ? passwordWireValue(field, opts) : opts.value);
+    if (field && field.type === 'password')
+      return passwordWireValue(field, opts && typeof opts === 'object' ? opts : {});
+    return opts && opts.value;
   }
 
   /** Toggle the Clear button inside a password input's role=group row. */
@@ -296,6 +300,7 @@ var parasol = (function () {
       btn.id = el.name + '-clear';
       btn.className = 'secondary outline';
       btn.textContent = 'Clear';
+      btn.setAttribute('aria-label', 'Clear ' + (field.label || field.key));
       btn.onpointerdown = btn.onmousedown = preventDefault;
       btn.onclick = function () { clearPassword(el.name); };
       row.appendChild(btn);
