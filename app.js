@@ -1902,7 +1902,12 @@ var parasol = (function () {
     if (wireNavResize._done) return;
     wireNavResize._done = true;
     var timer = null;
+    var width = document.documentElement.clientWidth;
     window.addEventListener('resize', function () {
+      // Fit depends only on width; ignore height-only resizes (mobile toolbars, keyboard).
+      var w = document.documentElement.clientWidth;
+      if (w === width) return;
+      width = w;
       if (timer) clearTimeout(timer);
       timer = setTimeout(updateFit, 150);
     });

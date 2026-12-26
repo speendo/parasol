@@ -165,9 +165,15 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
   URLs, CHANGELOG and upgrade notes, and full native/pytest/npm/PIO gates.
   Hardware verification is not blocking; the tag/push remains a user decision.
 
-## 0.13.1 and 0.13.2 follow-ups
+## 0.13.1 patch
 
-### 0.13.1 distribution and docs follow-ups (patch)
+- [x] Mobile scroll jump fix: refit the responsive nav only on width changes
+  and clip horizontal overflow during measurement. Covered by e2e
+  `Mobile scroll stability`; see `CHANGELOG.md`.
+
+## 0.13.2 and 0.13.3 follow-ups
+
+### 0.13.2 distribution and docs follow-ups (patch)
 
 - [ ] PlatformIO Registry metadata/package verification and publishing prep
   (account/publish action remains external).
@@ -178,7 +184,7 @@ Design: `docs/superpowers/specs/2026-11-29-demo-example-design.md`.
   non-breaking.
 - [ ] Optional gate-order test (L6) if test infrastructure allows.
 
-### 0.13.2 onboarding and landing stretch (patch, only after core is green)
+### 0.13.3 onboarding and landing stretch (patch, only after core is green)
 
 - [ ] Landing page/positioning copy (no logo work).
 - [ ] Starter template.
@@ -222,7 +228,7 @@ Design: `docs/superpowers/specs/2026-11-18-secure-example-followups-design.md`.
 
 Open items L2/L3 (HTTP response hardening), L6 (automated gate-order test),
 L7 (build recipe), and L9 (proxy `Host`/`Origin` documentation) are tracked in
-the 0.13.1 follow-ups section above.
+the 0.13.2 follow-ups section above.
 
 ## Dropped / YAGNI (do not re-open without new evidence)
 

@@ -853,3 +853,41 @@ test.describe('Responsive nav', () => {
   })
 })
 
+test.describe('Mobile scroll stability', () => {
+  test.use({ viewport: { width: 375, height: 700 }, isMobile: true, hasTouch: true })
+
+  test('height-only resize does not move the page', async ({ page }) => {
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    await page.evaluate(() => { document.getElementById('wifi').open = true })
+    await page.evaluate(() => window.scrollTo(0, 150))
+    await page.waitForTimeout(100)
+    const before = await page.evaluate(() => window.scrollY)
+    expect(before).toBeGreaterThan(0)
+    await page.setViewportSize({ width: 375, height: 760 })
+    await page.waitForTimeout(400)
+    expect(await page.evaluate(() => window.scrollY)).toBe(before)
+  })
+
+  test('measuring nav links does not widen the page', async ({ page }) => {
+    await page.goto('/')
+    await page.waitForSelector('#config-form:not([aria-busy])')
+    const overflow = await page.evaluate(() => {
+      const navList = document.getElementById('nav-list')
+      const navActions = document.getElementById('nav-actions')
+      const navSep = document.getElementById('nav-sep')
+      const menu = navActions.querySelector('ul')
+      let node = menu.firstChild
+      while (node && node !== navSep) {
+        const next = node.nextSibling
+        navList.appendChild(node)
+        node = next
+      }
+      navList.hidden = false
+      const result = document.documentElement.scrollWidth > document.documentElement.clientWidth
+      navList.hidden = true
+      return result
+    })
+    expect(overflow).toBe(false)
+  })
+})

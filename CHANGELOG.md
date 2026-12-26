@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.13.1
+- Fix scroll jumps on mobile when the browser's dynamic toolbar resizes the viewport during scrolling: the responsive nav now refits only on width changes, and measuring the full link row clips horizontal overflow so it can never widen the page. Added e2e regression coverage for height-only resize scroll stability and measurement containment.
+
 ## 0.13.0
 - BREAKING (wire): `PRSL_PASSWORD` fields are write-only. Settings/status/sync/ack payloads carry boolean `set` (plus `clearable: false` when `clear_disabled` is set) instead of `value`; apply/Save treat omitted/missing/empty as keep, a non-empty string as set, and `null` as explicit clear (`PRSL_VAL_NULL`); acks report boolean set state. Client renders stored bullets, adds opt-out Clear, omits passwords from Save bodies, and sequences Clear/Save around in-flight password applies. Firmware must keep the store synced; never log/echo secrets; exact bullet-mask string is reserved.
 - BREAKING (HTTP/WS): mutating JSON POST routes (`/api/settings/save`, `/api/settings/reset`, `/api/system/reboot`, `/api/button`, upload preflight) require `Content-Type: application/json` and return `415 Expected application/json` otherwise before parsing/applying the body. `/api/events` WebSocket upgrades reject a present `Origin` that is not exact `http(s)://<Host>` (case-insensitive, including non-default port) with `403 Forbidden origin`; missing `Origin` is allowed for non-browser clients and `Origin: null` is rejected. No CORS headers or `OPTIONS` handling are added.

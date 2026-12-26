@@ -109,10 +109,10 @@ Add to `platformio.ini`:
 
 ```ini
 ; Tarball — clean, minimal (recommended):
-lib_deps = https://github.com/speendo/parasol/releases/download/v0.13.0/parasol-v0.13.0.tar.gz
+lib_deps = https://github.com/speendo/parasol/releases/download/v0.13.1/parasol-v0.13.1.tar.gz
 
 ; Git — full repo (for development):
-lib_deps = https://github.com/speendo/parasol.git#v0.13.0
+lib_deps = https://github.com/speendo/parasol.git#v0.13.1
 ```
 
 > **Arduino IDE:** install `ESPAsyncWebServer` (the `esp32async` fork) through

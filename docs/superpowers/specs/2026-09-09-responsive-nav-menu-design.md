@@ -224,3 +224,18 @@ viewport width to force each mode deterministically.
 - Renaming the `system` status group or any wire/API surface.
 - Visual redesign beyond the header bar.
 - Re-evaluating the "System" *section* label.
+
+## Measurement invariants (2026-12-26)
+
+`updateFit()` temporarily shows the full `#nav-list` row to measure it. Two
+invariants keep that measurement from disturbing scroll position (for example,
+triggering Firefox Android's dynamic toolbar):
+
+- **Width-only trigger.** The fit is a function of
+  `document.documentElement.clientWidth`. Height-only resize events (dynamic
+  toolbars, on-screen keyboard) must not schedule `updateFit()`.
+- **Never widen the document.** `header nav` uses `overflow-x: clip` so the
+  temporarily visible link row cannot increase horizontal scroll width.
+
+Regression coverage: `tests/e2e/app.test.js` › `Mobile scroll stability`.
+
